@@ -1,0 +1,19 @@
+[package]
+name = "scopeboard-frontend"
+description = "Scopeboard browser entry point (WebAssembly)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# Only for the browser build: on native targets the `hydrate` feature would
+# be unified into the server build of `scopeboard-app` and break it.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+scopeboard-app = { workspace = true, features = ["hydrate"] }
+leptos = { workspace = true, features = ["hydrate"] }
+wasm-bindgen = { workspace = true }
+console_error_panic_hook = { workspace = true }

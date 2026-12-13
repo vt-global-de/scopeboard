@@ -1,0 +1,41 @@
+[package]
+name = "scopeboard-app"
+description = "Scopeboard web interface (Leptos), shared by server and browser"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+scopeboard-core = { workspace = true }
+leptos = { workspace = true }
+leptos_meta = { workspace = true }
+leptos_router = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = [
+    "EventSource", "MessageEvent", "DragEvent", "DataTransfer", "HtmlElement", "HtmlInputElement",
+    "HtmlTextAreaElement", "HtmlSelectElement", "Element", "Event", "EventTarget", "Window", "Navigator",
+    "Clipboard", "Location", "Document", "DomTokenList", "KeyboardEvent", "MouseEvent",
+] }
+wasm-bindgen-futures = "0.4"
+leptos_axum = { workspace = true, optional = true }
+scopeboard-store = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
+tracing = { workspace = true, optional = true }
+
+[features]
+default = []
+hydrate = ["leptos/hydrate"]
+ssr = [
+    "leptos/ssr",
+    "leptos_meta/ssr",
+    "leptos_router/ssr",
+    "dep:leptos_axum",
+    "dep:scopeboard-store",
+    "scopeboard-core/files",
+    "dep:http",
+    "dep:tracing",
+]

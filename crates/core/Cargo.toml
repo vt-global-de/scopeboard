@@ -1,0 +1,24 @@
+[package]
+name = "scopeboard-core"
+description = "Scopeboard domain model: cards, boards, merges and imports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["files"]
+# Parsing and writing of the planning repository files (server side).
+files = ["dep:serde_norway", "dep:sha1", "dep:hex"]
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+pulldown-cmark = { workspace = true }
+serde_norway = { workspace = true, optional = true }
+sha1 = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

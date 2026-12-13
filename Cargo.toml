@@ -1,0 +1,87 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/store", "crates/app", "crates/frontend", "crates/server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/vt-global-de/scopeboard"
+
+[workspace.dependencies]
+scopeboard-core = { path = "crates/core", default-features = false }
+scopeboard-store = { path = "crates/store" }
+scopeboard-app = { path = "crates/app", default-features = false }
+
+leptos = "0.8.23"
+leptos_meta = "0.8"
+leptos_router = "0.8"
+leptos_axum = "0.8.10"
+axum = { version = "0.8", features = ["macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "sync", "time", "signal", "fs", "io-util"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs", "compression-gzip", "trace", "set-header"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_norway = "0.9"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+wasm-bindgen = "0.2"
+web-sys = "0.3"
+console_error_panic_hook = "0.1"
+tokio-postgres = { version = "0.7", features = ["with-serde_json-1"] }
+deadpool-postgres = "0.15"
+argon2 = "0.5"
+sha1 = "0.10"
+sha2 = "0.10"
+hex = "0.4"
+rand = "0.9"
+base64 = "0.22"
+clap = { version = "4", features = ["derive", "env"] }
+futures = "0.3"
+tokio-stream = { version = "0.1", features = ["sync"] }
+http = "1"
+subtle = "2"
+
+# Debug info only for line numbers in own crates; dependencies without.
+# Keeps target/ small (full debug info grew it to ~20 GB).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+codegen-units = 1
+lto = "thin"
+strip = "debuginfo"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = true
+panic = "abort"
+
+[[workspace.metadata.leptos]]
+name = "scopeboard"
+bin-package = "scopeboard-server"
+bin-target = "scopeboard"
+bin-exe-name = "scopeboard"
+lib-package = "scopeboard-frontend"
+output-name = "scopeboard"
+site-root = "target/site"
+site-pkg-dir = "pkg"
+style-file = "style/main.css"
+assets-dir = "public"
+site-addr = "127.0.0.1:8080"
+reload-port = 3001
+browserquery = "defaults"
+env = "DEV"
+bin-features = []
+bin-default-features = true
+lib-features = []
+lib-default-features = true
+lib-profile-release = "wasm-release"

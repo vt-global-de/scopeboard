@@ -1,0 +1,9 @@
+.git
+.gitignore
+.gitlab-ci.yml
+target
+.env
+.env.*
+*.md
+compose.yaml
+Dockerfile

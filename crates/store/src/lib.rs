@@ -1,0 +1,1013 @@
+//! Storage and application service of Scopeboard.
+//!
+//! [`Scopeboard`] is the single write path for every channel (browser, REST
+//! API, later MCP and editor integrations): every change carries the version
+//! it started from, is merged with concurrent changes, validated, committed
+//! and, in remote mode, pushed. Failed pushes keep the change as draft.
+
+pub mod auth;
+pub mod config;
+pub mod context;
+pub mod db;
+pub mod git;
+pub mod ops;
+pub mod repo;
+pub mod snapshot;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
+
+use scopeboard_core::model::{
+    AccountSummary, ApiTokenSummary, BoardSettings, BoardView, CardDetail, CardRevision, ChangeEvent, ChangeSource, CommitInfo,
+    ConflictResolution, DocumentView, DraftStatus, DraftSummary, ProjectContext, ProjectSummary, Role, StorageStatus, UserInfo,
+    WriteOutcome,
+};
+use scopeboard_core::remote::normalize_remote;
+use scopeboard_core::{PROJECTS_DIR, card_path, project_dir};
+use tokio::sync::{Mutex, Notify, broadcast};
+
+use crate::config::{Config, GitMode, redact_url};
+use crate::db::{Db, DbError};
+use crate::git::GitError;
+use crate::ops::{Applied, BlobSource, CardChange, OpError, Operation};
+use crate::repo::{Author, Repo, is_null_blob};
+use crate::snapshot::{Snapshot, card_detail};
+
+pub use crate::config::Config as StoreConfig;
+
+#[derive(Debug, thiserror::Error, Clone, PartialEq)]
+pub enum ServiceError {
+    #[error("Nicht angemeldet.")]
+    Unauthorized,
+    #[error("Dafür fehlt die Berechtigung.")]
+    Forbidden,
+    #[error("{0}")]
+    NotFound(String),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("Zu viele Anmeldeversuche. Bitte in {0} Sekunden erneut versuchen.")]
+    Throttled(u64),
+    #[error("Das Planungs-Repo ist noch nicht bereit: {0}")]
+    NotReady(String),
+    #[error("Speicherfehler: {0}")]
+    Storage(String),
+}
+
+impl From<DbError> for ServiceError {
+    fn from(err: DbError) -> Self {
+        tracing::error!(error = %err, "Datenbankfehler");
+        ServiceError::Storage(err.to_string())
+    }
+}
+
+impl From<GitError> for ServiceError {
+    fn from(err: GitError) -> Self {
+        tracing::error!(error = %err, "Git-Fehler");
+        ServiceError::Storage(err.to_string())
+    }
+}
+
+impl From<OpError> for ServiceError {
+    fn from(err: OpError) -> Self {
+        match err {
+            OpError::UnknownProject(_) | OpError::UnknownCard(_) => ServiceError::NotFound(err.to_string()),
+            other => ServiceError::Invalid(other.to_string()),
+        }
+    }
+}
+
+pub type Result<T> = std::result::Result<T, ServiceError>;
+
+/// Who triggers a change and through which channel.
+#[derive(Debug, Clone)]
+pub struct Actor {
+    pub user: UserInfo,
+    pub source: ChangeSource,
+}
+
+impl Actor {
+    fn author(&self) -> Author {
+        let email = if self.user.email.trim().is_empty() {
+            format!("{}@scopeboard.invalid", self.user.username)
+        } else {
+            self.user.email.clone()
+        };
+        let name =
+            if self.user.display_name.trim().is_empty() { self.user.username.clone() } else { self.user.display_name.clone() };
+        Author { name, email }
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+struct SyncState {
+    last_fetch_at: Option<i64>,
+    last_error: Option<String>,
+    not_ready_reason: Option<String>,
+}
+
+struct Blobs(HashMap<String, String>);
+
+impl BlobSource for Blobs {
+    fn blob(&self, id: &str) -> Option<String> {
+        self.0.get(id).cloned()
+    }
+}
+
+fn required_blobs(op: &Operation) -> Vec<String> {
+    match op {
+        Operation::UpdateBoard { base_version, .. }
+        | Operation::UpdateCard { base_version, .. }
+        | Operation::DeleteCard { base_version, .. } => vec![base_version.clone()],
+        Operation::UpdateScope { base_version, .. } => base_version.iter().cloned().collect(),
+        Operation::RestoreCard { base_version, from_version, .. } => vec![base_version.clone(), from_version.clone()],
+        _ => Vec::new(),
+    }
+}
+
+fn is_object_id(id: &str) -> bool {
+    (id.len() == 40 || id.len() == 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// How many times a write is retried after the branch moved on.
+const MAX_ATTEMPTS: usize = 4;
+
+pub struct Scopeboard {
+    config: Config,
+    repo: Repo,
+    db: Db,
+    snapshot: RwLock<Arc<Snapshot>>,
+    write_lock: Mutex<()>,
+    events: broadcast::Sender<ChangeEvent>,
+    sync: std::sync::Mutex<SyncState>,
+    sync_notify: Notify,
+    ready: AtomicBool,
+    db_ready: AtomicBool,
+    /// No account exists yet; the first browser visit leads to the setup.
+    needs_setup: AtomicBool,
+    /// One-time code that authorises the setup; written to the log.
+    setup_code: String,
+    pub throttle: auth::LoginThrottle,
+}
+
+impl Scopeboard {
+    /// Opens database and planning repository. In remote mode an unreachable
+    /// remote does not stop the start: the service reports not ready and
+    /// keeps trying in [`Scopeboard::run_sync_loop`].
+    pub async fn start(config: Config, askpass: Option<PathBuf>) -> std::result::Result<Arc<Self>, String> {
+        for dir in [config.data_dir.clone(), config.git_home()] {
+            std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        let db = Db::connect(&config.database_url, config.database_schema.as_deref()).map_err(|e| e.to_string())?;
+        let repo = Repo::new(&config, askpass);
+        let (events, _) = broadcast::channel(64);
+        let service = Arc::new(Scopeboard {
+            config,
+            repo,
+            db,
+            snapshot: RwLock::new(Arc::new(Snapshot::default())),
+            write_lock: Mutex::new(()),
+            events,
+            sync: std::sync::Mutex::new(SyncState::default()),
+            sync_notify: Notify::new(),
+            ready: AtomicBool::new(false),
+            db_ready: AtomicBool::new(false),
+            needs_setup: AtomicBool::new(false),
+            setup_code: auth::setup_code(),
+            throttle: auth::LoginThrottle::default(),
+        });
+        if let Err(err) = service.init_database().await {
+            tracing::warn!(error = %err, "Datenbank noch nicht verfügbar, neuer Versuch folgt");
+        }
+        if let Err(err) = service.open_repo().await {
+            tracing::warn!(error = %err, "Planungs-Repo noch nicht verfügbar, neuer Versuch folgt");
+        }
+        Ok(service)
+    }
+
+    async fn open_repo(&self) -> std::result::Result<(), GitError> {
+        let _guard = self.write_lock.lock().await;
+        let result = self.repo.open().await;
+        match result {
+            Ok(()) => {
+                self.reload().await?;
+                self.ready.store(true, Ordering::SeqCst);
+                let mut sync = self.sync.lock().expect("sync state");
+                sync.not_ready_reason = None;
+                sync.last_error = None;
+                if self.repo.mode().is_remote() {
+                    sync.last_fetch_at = Some(db::now());
+                }
+                tracing::info!(mode = self.repo.mode().name(), branch = self.repo.branch(), "Planungs-Repo bereit");
+                Ok(())
+            }
+            Err(err) => {
+                // Keep serving an existing clone while the remote is unusable;
+                // writes become drafts until it is back.
+                // A refused mode switch needs an operator, so it stays visibly unready.
+                if !matches!(err, GitError::Diverged(_))
+                    && self.repo.dir().join(".git").is_dir()
+                    && self.repo.head().await.is_ok()
+                    && self.reload().await.is_ok()
+                {
+                    self.ready.store(true, Ordering::SeqCst);
+                }
+                let mut sync = self.sync.lock().expect("sync state");
+                sync.not_ready_reason = Some(err.to_string());
+                sync.last_error = Some(err.to_string());
+                Err(err)
+            }
+        }
+    }
+
+    /// Applies migrations and creates the first admin account.
+    async fn init_database(&self) -> Result<()> {
+        if let Err(err) = self.db.migrate().await {
+            if let Ok(mut sync) = self.sync.lock() {
+                sync.not_ready_reason = Some(err.to_string());
+            }
+            return Err(err.into());
+        }
+        self.check_setup().await?;
+        self.db_ready.store(true, Ordering::SeqCst);
+        tracing::info!("Datenbank bereit");
+        Ok(())
+    }
+
+    /// Without any account, Scopeboard waits for the setup in the browser.
+    async fn check_setup(&self) -> Result<()> {
+        if self.db.count_users().await? == 0 {
+            if !self.needs_setup.swap(true, Ordering::SeqCst) {
+                tracing::warn!(
+                    setup_code = %self.setup_code,
+                    "Noch kein Konto vorhanden. Scopeboard im Browser öffnen und mit diesem Einrichtungscode das erste Admin-Konto anlegen."
+                );
+            }
+        } else {
+            self.needs_setup.store(false, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
+    /// Whether the first-run setup is still open. While it is, the database is
+    /// asked again, so an account created via `scopeboard user add` ends it.
+    pub async fn needs_setup(&self) -> bool {
+        if !self.needs_setup.load(Ordering::SeqCst) {
+            return false;
+        }
+        match self.db.count_users().await {
+            Ok(0) => true,
+            Ok(_) => {
+                self.needs_setup.store(false, Ordering::SeqCst);
+                false
+            }
+            Err(_) => true,
+        }
+    }
+
+    /// The one-time setup code (also written to the log at start).
+    pub fn setup_code(&self) -> &str {
+        &self.setup_code
+    }
+
+    /// Creates the first admin account and opens a session for it.
+    pub async fn setup_admin(
+        &self,
+        code: &str,
+        username: &str,
+        display_name: &str,
+        password: &str,
+        client: &str,
+    ) -> Result<(String, UserInfo)> {
+        if !self.needs_setup().await {
+            return Err(ServiceError::Invalid("Scopeboard ist bereits eingerichtet.".into()));
+        }
+        // Per client only: the code has ~60 bits, a global lock would only let
+        // others block the setup.
+        let keys = vec![format!("setup:{client}")];
+        if let Some(wait) = self.throttle.blocked_for(&keys) {
+            return Err(ServiceError::Throttled(wait.as_secs().max(1)));
+        }
+        if !auth::secrets_equal(&auth::normalize_setup_code(code), &auth::normalize_setup_code(&self.setup_code)) {
+            self.throttle.failure(&keys);
+            tracing::warn!(client, "Einrichtung mit falschem Code versucht");
+            return Err(ServiceError::Invalid("Der Einrichtungscode ist falsch. Er steht im Log des Containers.".into()));
+        }
+        let username = username.trim();
+        auth::check_username(username).map_err(ServiceError::Invalid)?;
+        auth::check_password_policy(password, username).map_err(ServiceError::Invalid)?;
+        let display_name = display_name.trim();
+        let display_name = if display_name.is_empty() { username } else { display_name };
+        let hash = auth::hash_password(password).map_err(ServiceError::Storage)?;
+        let Some(id) = self.db.create_first_admin(username.to_string(), display_name.to_string(), hash).await? else {
+            self.needs_setup.store(false, Ordering::SeqCst);
+            return Err(ServiceError::Invalid("Scopeboard ist bereits eingerichtet.".into()));
+        };
+        self.needs_setup.store(false, Ordering::SeqCst);
+        self.throttle.success(&keys);
+        let user = self.db.user_by_id(id).await?.ok_or_else(|| ServiceError::Storage("Konto nicht gefunden.".into()))?.info;
+        let token = auth::new_token("");
+        self.db.create_session(auth::token_hash(&token), user.id, self.config.session_ttl.as_secs() as i64).await?;
+        self.db.touch_login(user.id).await?;
+        tracing::info!(username = %user.username, client, "Ersteinrichtung abgeschlossen, Admin-Konto angelegt");
+        Ok((token, user))
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
+    /// Planning repository and database are usable.
+    pub fn is_ready(&self) -> bool {
+        self.repo_ready() && self.db_ready.load(Ordering::SeqCst)
+    }
+
+    fn repo_ready(&self) -> bool {
+        self.ready.load(Ordering::SeqCst)
+    }
+
+    /// Reason why the service is not ready, if any.
+    pub fn not_ready_reason(&self) -> Option<String> {
+        if self.is_ready() {
+            return None;
+        }
+        Some(self.sync.lock().ok().and_then(|s| s.not_ready_reason.clone()).unwrap_or_else(|| "Start läuft".into()))
+    }
+
+    /// Checks that the database still answers.
+    pub async fn database_ok(&self) -> bool {
+        self.db.ping().await.is_ok()
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<ChangeEvent> {
+        self.events.subscribe()
+    }
+
+    /// Requests an immediate synchronisation, for example from a webhook.
+    pub fn request_sync(&self) {
+        self.sync_notify.notify_one();
+    }
+
+    fn current(&self) -> Result<Arc<Snapshot>> {
+        if !self.repo_ready() {
+            let reason = self.sync.lock().ok().and_then(|s| s.not_ready_reason.clone()).unwrap_or_default();
+            return Err(ServiceError::NotReady(reason));
+        }
+        Ok(self.snapshot.read().expect("snapshot lock").clone())
+    }
+
+    /// Re-reads the working copy. Callers hold the write lock.
+    async fn reload(&self) -> std::result::Result<Arc<Snapshot>, GitError> {
+        let head = self.repo.head().await?;
+        if self.snapshot.read().expect("snapshot lock").head == head && !head.is_empty() && self.repo_ready() {
+            return Ok(self.snapshot.read().expect("snapshot lock").clone());
+        }
+        let dir = self.repo.dir().to_path_buf();
+        let head_clone = head.clone();
+        let mut snapshot = tokio::task::spawn_blocking(move || Snapshot::load(&dir, &head_clone))
+            .await
+            .map_err(|e| GitError::Spawn(e.to_string()))?;
+        // Last change per project from one log call.
+        let log = self.repo.log(PROJECTS_DIR, 400).await.unwrap_or_default();
+        for (commit, files) in log {
+            for (path, _) in files {
+                let Some(slug) = path.strip_prefix(&format!("{PROJECTS_DIR}/")).and_then(|p| p.split('/').next()) else {
+                    continue;
+                };
+                if let Some(project) = snapshot.projects.get_mut(slug)
+                    && project.last_change.is_none()
+                {
+                    project.last_change = Some(commit.clone());
+                }
+            }
+        }
+        let snapshot = Arc::new(snapshot);
+        *self.snapshot.write().expect("snapshot lock") = snapshot.clone();
+        Ok(snapshot)
+    }
+
+    fn publish(&self, projects: Vec<String>) {
+        let head = self.snapshot.read().expect("snapshot lock").head.clone();
+        let _ = self.events.send(ChangeEvent { head, projects });
+    }
+
+    // ---- reading -------------------------------------------------------------
+
+    pub fn projects(&self) -> Result<Vec<ProjectSummary>> {
+        let snapshot = self.current()?;
+        let mut list: Vec<_> = snapshot.projects.values().map(|p| p.summary()).collect();
+        list.sort_by(|a, b| {
+            let ta = a.last_change.as_ref().map_or(0, |c| c.time);
+            let tb = b.last_change.as_ref().map_or(0, |c| c.time);
+            tb.cmp(&ta).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        Ok(list)
+    }
+
+    pub fn board(&self, slug: &str) -> Result<BoardView> {
+        let snapshot = self.current()?;
+        let project =
+            snapshot.project(slug).ok_or_else(|| ServiceError::NotFound(format!("Das Projekt `{slug}` existiert nicht.")))?;
+        Ok(project.board_view(&snapshot.head))
+    }
+
+    pub fn card(&self, slug: &str, id: &str) -> Result<CardDetail> {
+        let snapshot = self.current()?;
+        let project =
+            snapshot.project(slug).ok_or_else(|| ServiceError::NotFound(format!("Das Projekt `{slug}` existiert nicht.")))?;
+        project
+            .card_detail(id, &snapshot.head)
+            .ok_or_else(|| ServiceError::NotFound(format!("Die Karte `{id}` existiert nicht.")))
+    }
+
+    /// A card as it was in an earlier version (blob id).
+    pub async fn card_version(&self, slug: &str, id: &str, version: &str) -> Result<CardDetail> {
+        let snapshot = self.current()?;
+        if !is_object_id(version) {
+            return Err(ServiceError::Invalid("Ungültige Version.".into()));
+        }
+        let text =
+            self.repo.show(version).await?.ok_or_else(|| ServiceError::NotFound("Diese Fassung existiert nicht.".into()))?;
+        let card = scopeboard_core::card::Card::parse(&text).map_err(|e| ServiceError::Invalid(e.to_string()))?;
+        if card.id() != id {
+            return Err(ServiceError::NotFound("Diese Fassung gehört zu einer anderen Karte.".into()));
+        }
+        Ok(card_detail(slug, &card, version, &snapshot.head))
+    }
+
+    pub fn scope(&self, slug: &str) -> Result<DocumentView> {
+        let snapshot = self.current()?;
+        let project =
+            snapshot.project(slug).ok_or_else(|| ServiceError::NotFound(format!("Das Projekt `{slug}` existiert nicht.")))?;
+        Ok(project.scope_view(&snapshot.head))
+    }
+
+    pub fn board_settings(&self, slug: &str) -> Result<(BoardSettings, String)> {
+        let snapshot = self.current()?;
+        let project =
+            snapshot.project(slug).ok_or_else(|| ServiceError::NotFound(format!("Das Projekt `{slug}` existiert nicht.")))?;
+        let board = project.board.as_ref().ok_or_else(|| ServiceError::Invalid("board.yml ist ungültig.".into()))?;
+        Ok((board.settings(), project.board_version.clone()))
+    }
+
+    pub async fn history(&self, slug: &str, limit: usize) -> Result<Vec<CommitInfo>> {
+        let snapshot = self.current()?;
+        if snapshot.project(slug).is_none() {
+            return Err(ServiceError::NotFound(format!("Das Projekt `{slug}` existiert nicht.")));
+        }
+        let prefix = format!("{}/", project_dir(slug));
+        Ok(self
+            .repo
+            .log(&project_dir(slug), limit)
+            .await?
+            .into_iter()
+            .map(|(mut commit, _)| {
+                commit.files.retain(|f| f.starts_with(&prefix));
+                for file in &mut commit.files {
+                    *file = file[prefix.len()..].to_string();
+                }
+                commit
+            })
+            .collect())
+    }
+
+    pub async fn card_history(&self, slug: &str, id: &str) -> Result<Vec<CardRevision>> {
+        self.current()?;
+        if !scopeboard_core::ids::is_valid_card_id(id) || !scopeboard_core::ids::is_valid_slug(slug) {
+            return Err(ServiceError::NotFound("Unbekannte Karte.".into()));
+        }
+        let path = card_path(slug, id);
+        Ok(self
+            .repo
+            .log(&path, 200)
+            .await?
+            .into_iter()
+            .map(|(commit, files)| {
+                let version = files.iter().find(|(p, _)| *p == path).map(|(_, v)| v.clone()).filter(|v| !is_null_blob(v));
+                CardRevision { commit, version }
+            })
+            .collect())
+    }
+
+    pub fn context(&self, slug: &str) -> Result<ProjectContext> {
+        let snapshot = self.current()?;
+        let project =
+            snapshot.project(slug).ok_or_else(|| ServiceError::NotFound(format!("Das Projekt `{slug}` existiert nicht.")))?;
+        Ok(context::project_context(project, &snapshot.head))
+    }
+
+    /// Projects linked to a code repository remote.
+    pub fn projects_for_remote(&self, remote: &str) -> Result<Vec<ProjectSummary>> {
+        let wanted =
+            normalize_remote(remote).ok_or_else(|| ServiceError::Invalid("Das Git-Remote wird nicht erkannt.".into()))?;
+        Ok(self
+            .projects()?
+            .into_iter()
+            .filter(|p| p.repos.iter().any(|r| r.normalized.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(&wanted))))
+            .collect())
+    }
+
+    pub async fn storage_status(&self) -> StorageStatus {
+        let head = self.snapshot.read().expect("snapshot lock").head.clone();
+        let sync = self.sync.lock().map(|s| s.clone()).unwrap_or_default();
+        StorageStatus {
+            mode: self.repo.mode().name().to_string(),
+            branch: self.repo.branch().to_string(),
+            head,
+            remote: match self.repo.mode() {
+                GitMode::Remote { url, .. } => Some(redact_url(url)),
+                GitMode::Local => None,
+            },
+            last_fetch_at: sync.last_fetch_at,
+            last_error: sync.last_error,
+            pending_drafts: self.db.count_pending_drafts().await.unwrap_or_default(),
+        }
+    }
+
+    // ---- writing -------------------------------------------------------------
+
+    /// Applies a change for an actor through the shared write path.
+    pub async fn write(&self, actor: &Actor, op: Operation) -> Result<WriteOutcome> {
+        if !actor.user.role.can_edit() {
+            return Err(ServiceError::Forbidden);
+        }
+        self.current()?;
+        let _guard = self.write_lock.lock().await;
+        self.commit_operation(actor, &op, &[], None).await
+    }
+
+    /// Runs one operation; the caller holds the write lock.
+    async fn commit_operation(
+        &self,
+        actor: &Actor,
+        op: &Operation,
+        resolutions: &[ConflictResolution],
+        draft_id: Option<i64>,
+    ) -> Result<WriteOutcome> {
+        let mut blobs = HashMap::new();
+        for id in required_blobs(op) {
+            if is_object_id(&id)
+                && let Some(text) = self.repo.show(&id).await?
+            {
+                blobs.insert(id, text);
+            }
+        }
+        let blobs = Blobs(blobs);
+        let remote = self.repo.mode().is_remote();
+        let mut last_reason = String::new();
+        for attempt in 0..MAX_ATTEMPTS {
+            if remote {
+                match self.fetch_and_reset().await {
+                    Ok(()) => {}
+                    Err(err) if attempt == 0 || err.is_transient() => {
+                        return self.keep_draft(actor, op, draft_id, DraftStatus::Pending, err.to_string(), vec![], None).await;
+                    }
+                    Err(err) => return Err(err.into()),
+                }
+            }
+            let snapshot = self.reload().await?;
+            let applied: Applied = op.apply(&snapshot, &blobs, resolutions)?;
+            if !applied.conflicts.is_empty() {
+                let reason = "Überschneidung mit einer gleichzeitigen Änderung".to_string();
+                return self
+                    .keep_draft(
+                        actor,
+                        op,
+                        draft_id,
+                        DraftStatus::Conflict,
+                        reason,
+                        applied.conflicts.clone(),
+                        applied.current_version.clone(),
+                    )
+                    .await;
+            }
+            let paths: Vec<String> = applied.files.iter().map(|(p, _)| p.clone()).collect();
+            let before = snapshot.head.clone();
+            if let Err(err) = self.repo.write_files(&applied.files) {
+                self.repo.reset_to(&before).await.ok();
+                return Err(err.into());
+            }
+            let commit = match self.repo.commit(&actor.author(), actor.source, &applied.message, &paths).await {
+                Ok(Some(commit)) => commit,
+                Ok(None) => {
+                    if let Some(id) = draft_id {
+                        self.db.delete_draft(id).await?;
+                    }
+                    return Ok(WriteOutcome::Unchanged);
+                }
+                Err(err) => {
+                    self.repo.reset_to(&before).await.ok();
+                    return Err(err.into());
+                }
+            };
+            if remote {
+                match self.repo.push().await {
+                    Ok(()) => {}
+                    Err(GitError::Rejected) => {
+                        tracing::info!(attempt, "Push abgelehnt, neuer Versuch auf aktuellem Stand");
+                        self.repo.reset_to(&before).await?;
+                        last_reason = GitError::Rejected.to_string();
+                        continue;
+                    }
+                    Err(err) => {
+                        self.repo.reset_to(&before).await?;
+                        self.reload().await?;
+                        self.record_sync_error(&err);
+                        return self.keep_draft(actor, op, draft_id, DraftStatus::Pending, err.to_string(), vec![], None).await;
+                    }
+                }
+                self.record_sync_success();
+            }
+            self.reload().await?;
+            if let Some(id) = draft_id {
+                self.db.delete_draft(id).await?;
+            }
+            self.publish(vec![op.project().to_string()]);
+            tracing::info!(
+                user = %actor.user.username,
+                source = actor.source.as_str(),
+                project = op.project(),
+                commit = %commit,
+                "{}",
+                applied.message
+            );
+            return Ok(WriteOutcome::Saved {
+                commit,
+                version: applied.version(),
+                card_id: applied.card_id.clone(),
+                merged: applied.merged,
+            });
+        }
+        self.keep_draft(actor, op, draft_id, DraftStatus::Pending, last_reason, vec![], None).await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn keep_draft(
+        &self,
+        actor: &Actor,
+        op: &Operation,
+        draft_id: Option<i64>,
+        status: DraftStatus,
+        reason: String,
+        conflicts: Vec<scopeboard_core::model::FieldConflict>,
+        current_version: Option<String>,
+    ) -> Result<WriteOutcome> {
+        let id = self.db.save_draft(draft_id, actor.user.id, op, actor.source, status, Some(reason.clone()), &conflicts).await?;
+        self.publish(vec![op.project().to_string()]);
+        Ok(match status {
+            DraftStatus::Pending => WriteOutcome::Pending { draft_id: id, reason },
+            DraftStatus::Conflict => WriteOutcome::Conflict { draft_id: id, conflicts, current_version },
+        })
+    }
+
+    async fn fetch_and_reset(&self) -> std::result::Result<(), GitError> {
+        match self.repo.fetch().await {
+            Ok(()) => self.record_sync_success(),
+            Err(err) => {
+                self.record_sync_error(&err);
+                return Err(err);
+            }
+        }
+        if let Some(remote_head) = self.repo.remote_head().await?
+            && self.repo.head().await? != remote_head
+        {
+            self.repo.reset_to_remote().await?;
+        }
+        Ok(())
+    }
+
+    fn record_sync_success(&self) {
+        if let Ok(mut sync) = self.sync.lock() {
+            sync.last_fetch_at = Some(db::now());
+            sync.last_error = None;
+        }
+    }
+
+    fn record_sync_error(&self, err: &GitError) {
+        if let Ok(mut sync) = self.sync.lock() {
+            sync.last_error = Some(err.to_string());
+        }
+    }
+
+    /// Fetches the remote and retries pending drafts.
+    pub async fn sync_once(&self) {
+        if !self.db_ready.load(Ordering::SeqCst)
+            && let Err(err) = self.init_database().await
+        {
+            tracing::debug!(error = %err, "Datenbank weiterhin nicht verfügbar");
+        }
+        if (!self.repo_ready() || !self.repo.dir().join(".git").is_dir())
+            && let Err(err) = self.open_repo().await
+        {
+            tracing::debug!(error = %err, "Planungs-Repo weiterhin nicht verfügbar");
+            return;
+        }
+        if self.repo.mode().is_remote() {
+            let _guard = self.write_lock.lock().await;
+            let before = self.snapshot.read().expect("snapshot lock").head.clone();
+            match self.fetch_and_reset().await {
+                Ok(()) => {
+                    if let Ok(snapshot) = self.reload().await
+                        && snapshot.head != before
+                    {
+                        tracing::info!(head = %snapshot.head, "Neuer Stand vom Remote übernommen");
+                        self.publish(Vec::new());
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(error = %err, "Abruf vom Remote fehlgeschlagen");
+                    return;
+                }
+            }
+        }
+        self.retry_pending_drafts().await;
+    }
+
+    async fn retry_pending_drafts(&self) {
+        let Ok(drafts) = self.db.drafts(None, Some(DraftStatus::Pending)).await else { return };
+        for draft in drafts {
+            let Ok(Some(user)) = self.db.user_by_id(draft.user_id).await else { continue };
+            if user.disabled || !user.info.role.can_edit() {
+                continue;
+            }
+            let actor = Actor { user: user.info, source: draft.source };
+            let _guard = self.write_lock.lock().await;
+            match self.commit_operation(&actor, &draft.operation, &[], Some(draft.summary.id)).await {
+                Ok(WriteOutcome::Pending { .. }) => break,
+                Ok(outcome) => tracing::info!(draft = draft.summary.id, ?outcome, "Entwurf erneut eingereicht"),
+                Err(err) => {
+                    tracing::warn!(draft = draft.summary.id, error = %err, "Entwurf kann nicht übernommen werden");
+                    let _ = self
+                        .db
+                        .save_draft(
+                            Some(draft.summary.id),
+                            draft.user_id,
+                            &draft.operation,
+                            draft.source,
+                            DraftStatus::Conflict,
+                            Some(err.to_string()),
+                            &[],
+                        )
+                        .await;
+                }
+            }
+        }
+    }
+
+    /// Periodic synchronisation; returns never.
+    pub async fn run_sync_loop(self: Arc<Self>) {
+        let interval = self.config.fetch_interval;
+        loop {
+            let wait = if self.is_ready() { interval } else { interval.min(std::time::Duration::from_secs(15)) };
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = self.sync_notify.notified() => {}
+            }
+            self.sync_once().await;
+        }
+    }
+
+    // ---- drafts --------------------------------------------------------------
+
+    pub async fn drafts(&self, project: Option<&str>) -> Result<Vec<DraftSummary>> {
+        Ok(self.db.drafts(project.map(str::to_string), None).await?.into_iter().map(|d| d.summary).collect())
+    }
+
+    async fn own_draft(&self, user: &UserInfo, id: i64) -> Result<db::Draft> {
+        let draft = self.db.draft(id).await?.ok_or_else(|| ServiceError::NotFound("Den Entwurf gibt es nicht mehr.".into()))?;
+        if draft.user_id != user.id && !user.role.is_admin() {
+            return Err(ServiceError::Forbidden);
+        }
+        Ok(draft)
+    }
+
+    /// Submits a draft again, with choices for conflicting fields.
+    pub async fn retry_draft(&self, user: &UserInfo, id: i64, resolutions: Vec<ConflictResolution>) -> Result<WriteOutcome> {
+        if !user.role.can_edit() {
+            return Err(ServiceError::Forbidden);
+        }
+        let draft = self.own_draft(user, id).await?;
+        let owner = self.db.user_by_id(draft.user_id).await?.map(|u| u.info).unwrap_or_else(|| user.clone());
+        let actor = Actor { user: owner, source: draft.source };
+        self.current()?;
+        let _guard = self.write_lock.lock().await;
+        self.commit_operation(&actor, &draft.operation, &resolutions, Some(id)).await
+    }
+
+    pub async fn discard_draft(&self, user: &UserInfo, id: i64) -> Result<()> {
+        let draft = self.own_draft(user, id).await?;
+        self.db.delete_draft(draft.summary.id).await?;
+        self.publish(vec![draft.summary.project]);
+        Ok(())
+    }
+
+    /// The operation of a draft, for showing its content.
+    pub async fn draft_operation(&self, user: &UserInfo, id: i64) -> Result<Operation> {
+        Ok(self.own_draft(user, id).await?.operation)
+    }
+
+    // ---- accounts --------------------------------------------------------------
+
+    fn client_keys(username: &str, client: &str) -> Vec<String> {
+        vec![format!("user:{}", username.to_lowercase()), format!("client:{client}")]
+    }
+
+    /// Checks credentials and opens a session. Returns the session token.
+    pub async fn login(&self, username: &str, password: &str, client: &str) -> Result<(String, UserInfo)> {
+        let username = username.trim();
+        let keys = Self::client_keys(username, client);
+        if let Some(wait) = self.throttle.blocked_for(&keys) {
+            return Err(ServiceError::Throttled(wait.as_secs().max(1)));
+        }
+        let user = self.db.user_by_name(username.to_string()).await?;
+        let valid = match &user {
+            Some(user) if !user.disabled => auth::verify_password(password, &user.password_hash),
+            _ => {
+                auth::dummy_verify(password);
+                false
+            }
+        };
+        if !valid {
+            self.throttle.failure(&keys);
+            tracing::warn!(username, client, "Anmeldung fehlgeschlagen");
+            return Err(ServiceError::Invalid("Benutzername oder Passwort ist falsch.".into()));
+        }
+        self.throttle.success(&keys);
+        let user = user.expect("valid implies user").info;
+        let token = auth::new_token("");
+        self.db.create_session(auth::token_hash(&token), user.id, self.config.session_ttl.as_secs() as i64).await?;
+        self.db.touch_login(user.id).await?;
+        tracing::info!(username = %user.username, "Angemeldet");
+        Ok((token, user))
+    }
+
+    pub async fn logout(&self, token: &str) -> Result<()> {
+        self.db.delete_session(auth::token_hash(token)).await?;
+        Ok(())
+    }
+
+    pub async fn session_user(&self, token: &str) -> Result<Option<UserInfo>> {
+        if token.is_empty() || token.len() > 200 {
+            return Ok(None);
+        }
+        Ok(self.db.session_user(auth::token_hash(token)).await?)
+    }
+
+    pub async fn api_token_user(&self, token: &str) -> Result<Option<UserInfo>> {
+        if !token.starts_with(auth::API_TOKEN_PREFIX) || token.len() > 200 {
+            return Ok(None);
+        }
+        Ok(self.db.api_token_user(auth::token_hash(token)).await?)
+    }
+
+    pub async fn change_own_password(
+        &self,
+        user: &UserInfo,
+        current: &str,
+        new: &str,
+        session_token: Option<&str>,
+    ) -> Result<()> {
+        let stored = self.db.user_by_id(user.id).await?.ok_or(ServiceError::Unauthorized)?;
+        if !auth::verify_password(current, &stored.password_hash) {
+            return Err(ServiceError::Invalid("Das aktuelle Passwort ist falsch.".into()));
+        }
+        auth::check_password_policy(new, &user.username).map_err(ServiceError::Invalid)?;
+        let hash = auth::hash_password(new).map_err(ServiceError::Storage)?;
+        self.db.set_password(user.id, hash).await?;
+        // Other sessions end; the current one stays.
+        self.db.delete_sessions_of(user.id, session_token.map(auth::token_hash)).await?;
+        Ok(())
+    }
+
+    pub async fn list_api_tokens(&self, user: &UserInfo) -> Result<Vec<ApiTokenSummary>> {
+        Ok(self.db.list_api_tokens(user.id).await?)
+    }
+
+    /// Creates an API token and returns it once.
+    pub async fn create_api_token(&self, user: &UserInfo, name: &str) -> Result<String> {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 100 {
+            return Err(ServiceError::Invalid("Der Token braucht einen Namen (höchstens 100 Zeichen).".into()));
+        }
+        let token = auth::new_token(auth::API_TOKEN_PREFIX);
+        let prefix: String = token.chars().take(auth::API_TOKEN_PREFIX.len() + 6).collect();
+        self.db.create_api_token(user.id, name.to_string(), prefix, auth::token_hash(&token)).await?;
+        Ok(token)
+    }
+
+    pub async fn delete_api_token(&self, user: &UserInfo, id: i64) -> Result<()> {
+        if self.db.delete_api_token(user.id, id).await? {
+            Ok(())
+        } else {
+            Err(ServiceError::NotFound("Diesen Token gibt es nicht.".into()))
+        }
+    }
+
+    fn require_admin(user: &UserInfo) -> Result<()> {
+        if user.role.is_admin() { Ok(()) } else { Err(ServiceError::Forbidden) }
+    }
+
+    pub async fn list_users(&self, admin: &UserInfo) -> Result<Vec<AccountSummary>> {
+        Self::require_admin(admin)?;
+        Ok(self.db.list_users().await?)
+    }
+
+    pub async fn create_user(
+        &self,
+        admin: Option<&UserInfo>,
+        username: &str,
+        display_name: &str,
+        email: &str,
+        password: &str,
+        role: Role,
+    ) -> Result<i64> {
+        if let Some(admin) = admin {
+            Self::require_admin(admin)?;
+        }
+        let username = username.trim();
+        auth::check_username(username).map_err(ServiceError::Invalid)?;
+        auth::check_password_policy(password, username).map_err(ServiceError::Invalid)?;
+        if self.db.user_by_name(username.to_string()).await?.is_some() {
+            return Err(ServiceError::Invalid(format!("Das Konto `{username}` existiert bereits.")));
+        }
+        let display_name = display_name.trim();
+        let display_name = if display_name.is_empty() { username } else { display_name };
+        let hash = auth::hash_password(password).map_err(ServiceError::Storage)?;
+        Ok(self.db.create_user(username.to_string(), display_name.to_string(), email.trim().to_string(), hash, role).await?)
+    }
+
+    pub async fn update_user(
+        &self,
+        admin: &UserInfo,
+        id: i64,
+        display_name: &str,
+        email: &str,
+        role: Role,
+        disabled: bool,
+    ) -> Result<()> {
+        Self::require_admin(admin)?;
+        let target = self.db.user_by_id(id).await?.ok_or_else(|| ServiceError::NotFound("Unbekanntes Konto.".into()))?;
+        let loses_admin = target.info.role.is_admin() && !target.disabled && (!role.is_admin() || disabled);
+        if loses_admin && self.db.count_active_admins().await? <= 1 {
+            return Err(ServiceError::Invalid("Das letzte aktive Admin-Konto muss erhalten bleiben.".into()));
+        }
+        let display_name = display_name.trim();
+        let display_name = if display_name.is_empty() { target.info.username.as_str() } else { display_name };
+        self.db.update_user(id, display_name.to_string(), email.trim().to_string(), role, disabled).await?;
+        Ok(())
+    }
+
+    pub async fn reset_password(&self, admin: Option<&UserInfo>, id: i64, password: &str) -> Result<()> {
+        if let Some(admin) = admin {
+            Self::require_admin(admin)?;
+        }
+        let target = self.db.user_by_id(id).await?.ok_or_else(|| ServiceError::NotFound("Unbekanntes Konto.".into()))?;
+        auth::check_password_policy(password, &target.info.username).map_err(ServiceError::Invalid)?;
+        let hash = auth::hash_password(password).map_err(ServiceError::Storage)?;
+        self.db.set_password(id, hash).await?;
+        self.db.delete_sessions_of(id, None).await?;
+        Ok(())
+    }
+
+    pub async fn delete_user(&self, admin: &UserInfo, id: i64) -> Result<()> {
+        Self::require_admin(admin)?;
+        if admin.id == id {
+            return Err(ServiceError::Invalid("Das eigene Konto kann nicht gelöscht werden.".into()));
+        }
+        let target = self.db.user_by_id(id).await?.ok_or_else(|| ServiceError::NotFound("Unbekanntes Konto.".into()))?;
+        if target.info.role.is_admin() && !target.disabled && self.db.count_active_admins().await? <= 1 {
+            return Err(ServiceError::Invalid("Das letzte aktive Admin-Konto muss erhalten bleiben.".into()));
+        }
+        self.db.delete_user(id).await?;
+        Ok(())
+    }
+}
+
+/// Convenience constructors for common operations.
+pub mod change {
+    use super::*;
+    use scopeboard_core::model::{CardInput, CardPatch};
+
+    pub fn update_card(project: &str, card: &str, base_version: &str, input: CardInput) -> Operation {
+        Operation::UpdateCard {
+            project: project.into(),
+            card: card.into(),
+            base_version: base_version.into(),
+            change: CardChange::Full(input),
+        }
+    }
+
+    pub fn patch_card(project: &str, card: &str, base_version: &str, patch: CardPatch) -> Operation {
+        Operation::UpdateCard {
+            project: project.into(),
+            card: card.into(),
+            base_version: base_version.into(),
+            change: CardChange::Patch(patch),
+        }
+    }
+}
