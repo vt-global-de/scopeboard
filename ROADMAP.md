@@ -55,6 +55,8 @@ Ziel: Scopeboard vollständig auf Deutsch und Englisch.
 - Ein Test stellt sicher, dass in keiner Sprache ein Text fehlt.
 - Die Sprache des Planungs-Repos bleibt unabhängig davon. Commit-Texte und
   Dateistrukturen ändern sich mit dem Umschalter nicht.
+- Pipeline auf etwa 8 Minuten bringen (Ziel wie bei Scope): Server ohne LTO bauen, Test
+  und Image-Build parallel, Jobzeiten mit warmem Cache auswerten.
 
 ## 0.4 — Administration
 
