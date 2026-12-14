@@ -82,9 +82,9 @@ pub struct BoardFile {
 
 /// Default columns of a new board.
 pub fn default_columns() -> Vec<ColumnFile> {
-    [("backlog", "Backlog"), ("todo", "Bereit"), ("in_progress", "In Arbeit"), ("review", "Prüfung"), ("done", "Erledigt")]
-        .into_iter()
-        .map(|(id, name)| ColumnFile { id: id.into(), name: name.into(), limit: None })
+    crate::model::STANDARD_COLUMNS
+        .iter()
+        .map(|(id, name, _)| ColumnFile { id: (*id).into(), name: (*name).into(), limit: None })
         .collect()
 }
 
@@ -245,6 +245,10 @@ mod tests {
         assert_eq!(board.columns.len(), 5);
         assert_eq!(board.done_status(), "done");
         assert_eq!(board.first_column(), "backlog");
+        assert_eq!(crate::model::standard_column_names("todo", "Bereit"), Some(("Bereit", "Ready")));
+        assert_eq!(crate::model::standard_column_names("todo", "Ready"), Some(("Bereit", "Ready")));
+        assert_eq!(crate::model::standard_column_names("todo", "Sprint"), None);
+        assert_eq!(crate::model::standard_column_names("done", "Bereit"), None);
     }
 
     #[test]

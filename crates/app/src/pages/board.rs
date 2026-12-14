@@ -1,6 +1,6 @@
 use leptos::prelude::*;
 
-use crate::i18n::t;
+use crate::i18n::{column_name, t};
 use leptos_meta::Title;
 use leptos_router::components::A;
 use scopeboard_core::model::{BoardView, CardSummary, ColumnDef, WriteOutcome};
@@ -154,7 +154,7 @@ fn Column(
             on:drop=on_drop
         >
             <header>
-                <h2>{column.name.clone()}</h2>
+                <h2>{column_name(&column.id, &column.name)}</h2>
                 <span class="count">
                     {match column.limit {
                         Some(limit) => format!("{count} / {limit}"),

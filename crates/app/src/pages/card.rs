@@ -1,6 +1,6 @@
 use leptos::prelude::*;
 
-use crate::i18n::{t, tf};
+use crate::i18n::{column_name, t, tf};
 use leptos_meta::Title;
 use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_params_map};
@@ -151,7 +151,7 @@ fn CardView(
 
     let d = detail.get_value();
     let current_status = d.status.clone();
-    let status_name = columns.iter().find(|c| c.id == d.status).map_or(d.status.clone(), |c| c.name.clone());
+    let status_name = columns.iter().find(|c| c.id == d.status).map_or(d.status.clone(), |c| column_name(&c.id, &c.name));
     view! {
         <article class="card card-detail">
             <header class="card-detail-head">
@@ -179,7 +179,7 @@ fn CardView(
                         >
                             {columns
                                 .iter()
-                                .map(|c| view! { <option value=c.id.clone() selected=c.id == current_status>{c.name.clone()}</option> })
+                                .map(|c| view! { <option value=c.id.clone() selected=c.id == current_status>{column_name(&c.id, &c.name)}</option> })
                                 .collect_view()}
                         </select>
                         <button on:click=move |_| editing.set(true)>{t("Bearbeiten")}</button>
@@ -271,7 +271,7 @@ fn CardEditor(
                 <select on:change:target=move |ev| status.set(ev.target().value())>
                     {columns
                         .iter()
-                        .map(|c| view! { <option value=c.id.clone() selected=c.id == current>{c.name.clone()}</option> })
+                        .map(|c| view! { <option value=c.id.clone() selected=c.id == current>{column_name(&c.id, &c.name)}</option> })
                         .collect_view()}
                 </select>
             </label>

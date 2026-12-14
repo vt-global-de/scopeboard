@@ -144,6 +144,24 @@ pub struct StorageStatus {
     pub pending_drafts: u32,
 }
 
+/// Standard columns: id, German name, English name. New boards get them with
+/// the German names; the interface shows them in its own language as long as
+/// a column keeps one of its standard names.
+pub const STANDARD_COLUMNS: [(&str, &str, &str); 5] = [
+    ("backlog", "Backlog", "Backlog"),
+    ("todo", "Bereit", "Ready"),
+    ("in_progress", "In Arbeit", "In progress"),
+    ("review", "Prüfung", "Review"),
+    ("done", "Erledigt", "Done"),
+];
+
+/// German and English name of a standard column that still carries one of
+/// them; `None` for renamed or custom columns.
+pub fn standard_column_names(id: &str, name: &str) -> Option<(&'static str, &'static str)> {
+    let name = name.trim();
+    STANDARD_COLUMNS.iter().find(|(sid, de, en)| *sid == id && (name == *de || name == *en)).map(|(_, de, en)| (*de, *en))
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ColumnDef {
     pub id: String,

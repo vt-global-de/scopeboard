@@ -12,6 +12,11 @@ Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
 - Fehlermeldungen des Servers erscheinen in der gewählten Sprache, auch in der REST-API
   (`Accept-Language: en`). Das Planungs-Repo bleibt davon unberührt.
 - Tests stellen sicher, dass jeder Oberflächentext und jede Server-Meldung übersetzt ist.
+- Englisch ist die Standardsprache, wenn weder Konto, Cookie noch Browser eine Sprache
+  vorgeben. Das gilt auch für Fehlermeldungen der REST-API.
+- Die Standardspalten (Backlog, Bereit/Ready, In Arbeit/In progress, Prüfung/Review,
+  Erledigt/Done) erscheinen in der gewählten Sprache. Umbenannte Spalten bleiben, wie
+  sie sind. Die `board.yml` ändert sich dafür nicht.
 
 ### Geändert
 
@@ -29,6 +34,8 @@ Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
   `SCOP` statt `S03`) und wird eindeutig vorgeschlagen. Ein schon vergebenes Präfix
   lehnt der Server ab, damit Karten-IDs projektübergreifend eindeutig bleiben. Das
   Formular zeigt, wie die Karten-IDs aussehen werden.
+- In der Kontenverwaltung liegt die Trennlinie unter den Schaltflächen auf einer Höhe
+  mit dem Rest der Zeile. „nie“ bei der letzten Anmeldung ist übersetzt.
 
 ## 0.2.0 - 2026-12-14
 

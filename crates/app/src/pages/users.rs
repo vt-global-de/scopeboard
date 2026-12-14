@@ -175,20 +175,22 @@ fn UserRow(
             <td><input type="email" bind:value=email /></td>
             <td>{role_select(role)}</td>
             <td><input type="checkbox" bind:checked=disabled /></td>
-            <td class="small">{user.last_login_at.map(format_time).unwrap_or_else(|| "nie".into())}</td>
-            <td class="row-actions">
-                <button class="small" disabled=move || save.pending().get() on:click=move |_| { save.dispatch(()); }>{t("Speichern")}</button>
-                <button class="small" on:click=move |_| resetting.update(|open| *open = !*open)>{t("Passwort setzen")}</button>
-                <button
-                    class="small danger"
-                    on:click=move |_| {
-                        dialog.ask(tf("Konto `{0}` löschen?", &[&username.get_value()]), t("Löschen"), move || {
-                            delete.dispatch(());
-                        });
-                    }
-                >
-                    {t("Löschen")}
-                </button>
+            <td class="small">{user.last_login_at.map(format_time).unwrap_or_else(|| t("nie").into())}</td>
+            <td>
+                <div class="row-actions">
+                    <button class="small" disabled=move || save.pending().get() on:click=move |_| { save.dispatch(()); }>{t("Speichern")}</button>
+                    <button class="small" on:click=move |_| resetting.update(|open| *open = !*open)>{t("Passwort setzen")}</button>
+                    <button
+                        class="small danger"
+                        on:click=move |_| {
+                            dialog.ask(tf("Konto `{0}` löschen?", &[&username.get_value()]), t("Löschen"), move || {
+                                delete.dispatch(());
+                            });
+                        }
+                    >
+                        {t("Löschen")}
+                    </button>
+                </div>
             </td>
         </tr>
         <Show when=move || resetting.get()>

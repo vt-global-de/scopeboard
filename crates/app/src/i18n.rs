@@ -70,7 +70,7 @@ pub fn lang() -> Lang {
     use_context::<Lang>().unwrap_or_else(resolve)
 }
 
-/// Determines the language: cookie, then account, then browser, then German.
+/// Determines the language: cookie, then account, then browser, then English.
 pub fn resolve() -> Lang {
     #[cfg(feature = "ssr")]
     {
@@ -82,7 +82,7 @@ pub fn resolve() -> Lang {
                     .and_then(|parts| parts.headers.get(http::header::ACCEPT_LANGUAGE)?.to_str().ok().map(str::to_string))
                     .and_then(|header| Lang::from_accept_language(&header))
             })
-            .unwrap_or(Lang::De)
+            .unwrap_or(Lang::En)
     }
     #[cfg(all(feature = "hydrate", not(feature = "ssr")))]
     {
@@ -91,11 +91,11 @@ pub fn resolve() -> Lang {
             .document_element()
             .and_then(|root| root.get_attribute("lang"))
             .and_then(|l| Lang::parse(&l))
-            .unwrap_or(Lang::De)
+            .unwrap_or(Lang::En)
     }
     #[cfg(not(any(feature = "ssr", feature = "hydrate")))]
     {
-        Lang::De
+        Lang::En
     }
 }
 
@@ -107,6 +107,21 @@ pub fn translate(lang: Lang, de: &'static str) -> &'static str {
         Lang::De => de,
         Lang::En => EN.get(de).copied().unwrap_or(de),
     }
+}
+
+/// Display name of a board column. Standard columns that keep their
+/// standard name appear in the given language; other names stay as written.
+pub fn column_name_in(lang: Lang, id: &str, name: &str) -> String {
+    match scopeboard_core::model::standard_column_names(id, name) {
+        Some((de, _)) if lang == Lang::De => de.to_string(),
+        Some((_, en)) => en.to_string(),
+        None => name.to_string(),
+    }
+}
+
+/// Display name of a board column in the current language.
+pub fn column_name(id: &str, name: &str) -> String {
+    column_name_in(lang(), id, name)
 }
 
 /// A fixed interface text in the current language.
@@ -177,8 +192,13 @@ fn match_pattern(pattern: &str, message: &str) -> Option<Vec<String>> {
 
 /// Date and time of a Unix timestamp, in the current language.
 pub fn format_time(secs: i64) -> String {
+    format_time_in(lang(), secs)
+}
+
+/// Date and time of a Unix timestamp in the given language.
+pub fn format_time_in(lang: Lang, secs: i64) -> String {
     let (year, month, day, hour, minute) = crate::util::civil_time(secs);
-    match lang() {
+    match lang {
         Lang::De => format!("{day:02}.{month:02}.{year}, {hour:02}:{minute:02} UTC"),
         Lang::En => format!("{day} {} {year}, {hour:02}:{minute:02} UTC", month_short(month)),
     }
@@ -186,8 +206,13 @@ pub fn format_time(secs: i64) -> String {
 
 /// Date of a Unix timestamp, in the current language.
 pub fn format_date(secs: i64) -> String {
+    format_date_in(lang(), secs)
+}
+
+/// Date of a Unix timestamp in the given language.
+pub fn format_date_in(lang: Lang, secs: i64) -> String {
     let (year, month, day, _, _) = crate::util::civil_time(secs);
-    match lang() {
+    match lang {
         Lang::De => format!("{day:02}.{month:02}.{year}"),
         Lang::En => format!("{day} {} {year}", month_short(month)),
     }
@@ -209,6 +234,14 @@ mod tests {
         assert_eq!(Lang::from_accept_language("fr-FR, de;q=0.7, en;q=0.5"), Some(Lang::De));
         assert_eq!(Lang::from_accept_language("fr, es"), None);
         assert_eq!(Lang::from_accept_language(""), None);
+    }
+
+    #[test]
+    fn standard_column_names() {
+        assert_eq!(column_name_in(Lang::En, "todo", "Bereit"), "Ready");
+        assert_eq!(column_name_in(Lang::De, "todo", "Ready"), "Bereit");
+        assert_eq!(column_name_in(Lang::En, "todo", "Sprint"), "Sprint");
+        assert_eq!(column_name_in(Lang::En, "custom", "Erledigt"), "Erledigt");
     }
 
     #[test]

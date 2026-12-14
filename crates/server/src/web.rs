@@ -243,12 +243,12 @@ pub fn json_error(status: StatusCode, message: impl Into<String>) -> Response {
 }
 
 /// Language of an API client: the language cookie of the web interface,
-/// otherwise `Accept-Language`, otherwise German.
+/// otherwise `Accept-Language`, otherwise English.
 fn request_lang(headers: &HeaderMap) -> Lang {
     cookie_value(headers, LANG_COOKIE)
         .and_then(Lang::parse)
         .or_else(|| headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).and_then(Lang::from_accept_language))
-        .unwrap_or(Lang::De)
+        .unwrap_or(Lang::En)
 }
 
 /// Translates the `error` field of JSON error responses into the client's

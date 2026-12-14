@@ -1,6 +1,6 @@
 use leptos::prelude::*;
 
-use crate::i18n::{t, tf};
+use crate::i18n::{column_name, t, tf};
 use leptos_meta::Title;
 use leptos_router::components::A;
 use leptos_router::hooks::use_navigate;
@@ -102,7 +102,7 @@ fn ProjectTile(project: ProjectSummary) -> impl IntoView {
                 {project
                     .columns
                     .iter()
-                    .map(|c| view! { <li><span>{c.name.clone()}</span> <b>{c.count}</b></li> })
+                    .map(|c| view! { <li><span>{column_name(&c.id, &c.name)}</span> <b>{c.count}</b></li> })
                     .collect_view()}
             </ul>
             {last.map(|c| {

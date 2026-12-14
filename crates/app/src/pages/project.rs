@@ -1,6 +1,6 @@
 use leptos::prelude::*;
 
-use crate::i18n::{t, tf};
+use crate::i18n::{Lang, column_name, column_name_in, lang, t, tf};
 use leptos_meta::Title;
 use leptos_router::components::{A, Outlet};
 use leptos_router::hooks::use_params_map;
@@ -347,12 +347,16 @@ pub fn ImportPage() -> impl IntoView {
 
 // ---- settings -----------------------------------------------------------------
 
-fn columns_text(columns: &[ColumnDef]) -> String {
+/// Editable column lines; standard names appear in the interface language.
+fn columns_text(lang: Lang, columns: &[ColumnDef]) -> String {
     columns
         .iter()
-        .map(|c| match c.limit {
-            Some(limit) => format!("{} | {} | {limit}", c.id, c.name),
-            None => format!("{} | {}", c.id, c.name),
+        .map(|c| {
+            let name = column_name_in(lang, &c.id, &c.name);
+            match c.limit {
+                Some(limit) => format!("{} | {name} | {limit}", c.id),
+                None => format!("{} | {name}", c.id),
+            }
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -417,7 +421,7 @@ pub fn SettingsPage() -> impl IntoView {
             name.set(s.name);
             key.set(s.key);
             description.set(s.description);
-            columns.set(columns_text(&s.columns));
+            columns.set(columns_text(lang(), &s.columns));
             done.set(s.done_status);
             repos.set(repos_text(&s.repos));
             base.set(version);
@@ -493,7 +497,7 @@ pub fn SettingsPage() -> impl IntoView {
                                             .into_iter()
                                             .map(|c| {
                                                 let selected = c.id == done.get_untracked();
-                                                view! { <option value=c.id.clone() selected=selected>{c.name.clone()}</option> }
+                                                view! { <option value=c.id.clone() selected=selected>{column_name(&c.id, &c.name)}</option> }
                                             })
                                             .collect_view()
                                     }}
@@ -530,7 +534,8 @@ mod tests {
         let cols = parse_columns("todo | Bereit\n\nreview | Prüfung | 3\n").unwrap();
         assert_eq!(cols.len(), 2);
         assert_eq!(cols[1].limit, Some(3));
-        assert_eq!(columns_text(&cols), "todo | Bereit\nreview | Prüfung | 3");
+        assert_eq!(columns_text(Lang::De, &cols), "todo | Bereit\nreview | Prüfung | 3");
+        assert_eq!(columns_text(Lang::En, &cols), "todo | Ready\nreview | Review | 3");
         assert!(parse_columns("nur-id").is_err());
         assert!(parse_columns("a | A | x").is_err());
     }

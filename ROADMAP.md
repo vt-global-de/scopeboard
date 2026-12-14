@@ -48,8 +48,11 @@ Ziel: eine ruhige, moderne Arbeitsumgebung.
 
 Ziel: Scopeboard vollständig auf Deutsch und Englisch.
 
+- Englisch ist die Standardsprache, Deutsch eine zusätzliche Übersetzung.
 - Umschalter DE/EN in der Seitenleiste, gespeichert pro Konto. Der Startwert kommt aus
-  `Accept-Language`.
+  `Accept-Language`, ohne passende Angabe gilt Englisch.
+- Standardspalten des Boards (Backlog, Ready, In progress, Review, Done) erscheinen in
+  der gewählten Sprache, solange sie nicht umbenannt wurden.
 - Alle Texte der Oberfläche, Fehlermeldungen des Servers und der API in beiden
   Sprachen. Datums- und Zahlenformate passend zur Sprache.
 - Ein Test stellt sicher, dass in keiner Sprache ein Text fehlt.
@@ -119,6 +122,9 @@ Ziel: alles, was 1.0.0 verspricht, ist festgelegt und erprobt.
 - Dateiformat v1 (`SCOPE.md`, `board.yml`, `tasks/<ID>.md`) als Spezifikation
   dokumentiert und eingefroren, mit Prüfung beim Einlesen und verständlichen
   Fehlermeldungen bei ungültigen Dateien.
+- Englisch als Grundlage im Code: Seitenpfade (heute etwa `/anmelden`), Bezeichner und
+  Quelltexte der Oberfläche auf Englisch, Deutsch nur als Übersetzung. Alte deutsche
+  Pfade leiten weiter.
 - REST-API v1 dokumentiert (OpenAPI) und eingefroren.
 - Remote-Modus mit einem bestehenden GitLab-Planungs-Repo erprobt, inklusive
   vorhandener Markdown-Dateien, Webhook und Wechsel von `local` auf `remote`.

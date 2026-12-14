@@ -343,7 +343,8 @@ form.inline { display: inline; }
 .table th, .table td { text-align: left; padding: 0.6rem 0.6rem; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .table th { font-size: 0.75rem; color: var(--muted); font-weight: 650; text-transform: uppercase; letter-spacing: 0.05em; }
 .table tbody tr:hover { background: var(--surface-2); }
-.row-actions { white-space: nowrap; display: flex; gap: 0.3rem; }
+/* The cell stays a table cell so its bottom border lines up with the row. */
+.row-actions { display: flex; flex-wrap: nowrap; gap: 0.3rem; }
 
 /* ---- login and setup ---- */
 

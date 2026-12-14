@@ -113,7 +113,7 @@ async fn browser_login_and_pages() {
     let res = send(&router, Request::get("/anmelden").body(Body::empty()).unwrap()).await;
     assert_eq!(res.status(), StatusCode::OK);
     let html = body_text(res).await;
-    assert!(html.contains("Benutzername"), "{html}");
+    assert!(html.contains("Username"), "{html}");
     assert!(html.contains("nonce="), "hydration scripts carry the CSP nonce");
 
     // Cross-site and origin-less form posts are refused.
@@ -138,8 +138,8 @@ async fn browser_login_and_pages() {
     assert_eq!(res.status(), StatusCode::OK);
     assert!(res.headers().get(header::CONTENT_SECURITY_POLICY).is_some());
     let html = body_text(res).await;
-    assert!(html.contains("Projekte"), "{html}");
-    assert!(html.contains("Noch keine Projekte"), "{html}");
+    assert!(html.contains("Projects"), "{html}");
+    assert!(html.contains("No projects yet"), "{html}");
 
     // Logged-in users skip the login form.
     let res = send(&router, page("/anmelden")).await;
@@ -307,7 +307,7 @@ async fn first_run_setup() {
     let res = send(&router, Request::get("/einrichten").body(Body::empty()).unwrap()).await;
     assert_eq!(res.status(), StatusCode::OK);
     let html = body_text(res).await;
-    assert!(html.contains("Einrichtungscode"), "{html}");
+    assert!(html.contains("Setup code"), "{html}");
 
     // Wrong code, mismatching passwords and foreign origins are refused.
     let res = send(&router, form_setup("AAAA-AAAA-AAAA", "chefin", "ein sicheres Passwort", "ein sicheres Passwort")).await;
@@ -350,14 +350,18 @@ async fn interface_language() {
     let dir = tempfile::tempdir().unwrap();
     let Some((service, router)) = setup(dir.path()).await else { return };
 
-    // API errors follow Accept-Language; the default stays German.
+    // API errors follow Accept-Language; the default is English.
     let res = send(&router, Request::get("/api/v1/projects").body(Body::empty()).unwrap()).await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(body_json(res).await["error"], "Nicht angemeldet.");
-    let req = Request::get("/api/v1/projects").header(header::ACCEPT_LANGUAGE, "en-US,en;q=0.9").body(Body::empty()).unwrap();
+    assert_eq!(body_json(res).await["error"], "Not signed in.");
+    let req = Request::get("/api/v1/projects").header(header::ACCEPT_LANGUAGE, "de-DE,de;q=0.9").body(Body::empty()).unwrap();
     let res = send(&router, req).await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(body_json(res).await["error"], "Not signed in.");
+    assert_eq!(body_json(res).await["error"], "Nicht angemeldet.");
+
+    // Without a language hint the interface is English.
+    let html = body_text(send(&router, Request::get("/anmelden").body(Body::empty()).unwrap()).await).await;
+    assert!(html.contains("Username") && html.contains(r#"lang="en""#), "{html}");
 
     let admin = service.db().user_by_name("admin".into()).await.unwrap().unwrap().info;
     let token = service.create_api_token(&admin, "test").await.unwrap();

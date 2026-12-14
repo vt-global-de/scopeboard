@@ -134,10 +134,13 @@ mod tests {
 
     #[test]
     fn formats_times() {
-        assert_eq!(format_time(0), "01.01.1970, 00:00 UTC");
+        use crate::i18n::{Lang, format_date_in, format_time_in};
+        assert_eq!(format_time_in(Lang::De, 0), "01.01.1970, 00:00 UTC");
         // 2026-12-13 14:05:00 UTC
-        assert_eq!(format_time(1_797_170_700), "13.12.2026, 14:05 UTC");
-        assert_eq!(format_date(951_782_400), "29.02.2000");
+        assert_eq!(format_time_in(Lang::De, 1_797_170_700), "13.12.2026, 14:05 UTC");
+        assert_eq!(format_date_in(Lang::De, 951_782_400), "29.02.2000");
+        assert_eq!(format_time_in(Lang::En, 1_797_170_700), "13 Dec 2026, 14:05 UTC");
+        assert_eq!(format_date_in(Lang::En, 951_782_400), "29 Feb 2000");
     }
 
     #[test]
