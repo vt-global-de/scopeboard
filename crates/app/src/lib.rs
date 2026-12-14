@@ -8,22 +8,29 @@
 
 pub mod api;
 mod components;
+pub mod icons;
 mod pages;
+pub mod prefs;
 pub mod util;
 
 use leptos::prelude::*;
 use leptos_meta::{MetaTags, Stylesheet, Title, provide_meta_context};
 use leptos_router::components::{A, Outlet, ParentRoute, Route, Router, Routes};
+use leptos_router::hooks::use_location;
 use leptos_router::path;
 use scopeboard_core::model::UserInfo;
 
+use crate::icons::{Icon, IconName};
 use crate::pages::*;
+use crate::prefs::{NAV_COOKIE, THEME_COOKIE, Theme};
 
 /// HTML document around the application, rendered on the server only.
 pub fn shell(options: LeptosOptions) -> impl IntoView {
+    let theme = prefs::initial_theme().as_str();
+    let nav = if prefs::initial_nav_collapsed() { "collapsed" } else { "expanded" };
     view! {
         <!DOCTYPE html>
-        <html lang="de">
+        <html lang="de" data-theme=theme data-nav=nav>
             <head>
                 <meta charset="utf-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -119,39 +126,220 @@ fn connect_events(live: Live) {
 
 #[component]
 fn Layout() -> impl IntoView {
+    let collapsed = RwSignal::new(prefs::initial_nav_collapsed());
+    // Off-canvas menu on small screens; closes on every navigation.
+    let open = RwSignal::new(false);
+    let location = use_location();
+    Effect::new(move |_| {
+        location.pathname.track();
+        open.set(false);
+    });
+    let toggle_collapsed = move |_| {
+        let next = !collapsed.get_untracked();
+        collapsed.set(next);
+        prefs::store(NAV_COOKIE, "data-nav", if next { "collapsed" } else { "expanded" });
+    };
+
+    view! {
+        <div class="app" class:nav-open=move || open.get()>
+            <aside class="sidebar" aria-label="Navigation">
+                <div class="sidebar-head">
+                    <A href="/" attr:class="brand">
+                        <span class="brand-mark" aria-hidden="true">
+                            <Icon name=IconName::Projects />
+                        </span>
+                        <span class="brand-name">"Scopeboard"</span>
+                    </A>
+                    <button class="icon-button collapse" title="Seitenleiste ein- oder ausklappen" on:click=toggle_collapsed>
+                        <Icon name=IconName::Collapse label="Seitenleiste ein- oder ausklappen" />
+                    </button>
+                    <button class="icon-button close-nav" title="Menü schließen" on:click=move |_| open.set(false)>
+                        <Icon name=IconName::Close label="Menü schließen" />
+                    </button>
+                </div>
+                <nav class="sidebar-nav">
+                    <NavLink href="/" icon=IconName::Projects label="Projekte" exact=true />
+                    <SidebarProjects />
+                    <NavLink href="/entwuerfe" icon=IconName::Drafts label="Entwürfe" />
+                    <AdminLinks />
+                </nav>
+                <div class="sidebar-foot">
+                    <ThemeSwitch />
+                    <SidebarAccount />
+                </div>
+            </aside>
+            <div class="scrim" on:click=move |_| open.set(false)></div>
+            <div class="content">
+                <header class="mobile-bar">
+                    <button class="icon-button" title="Menü öffnen" on:click=move |_| open.set(true)>
+                        <Icon name=IconName::Menu label="Menü öffnen" />
+                    </button>
+                    <A href="/" attr:class="brand">
+                        <span class="brand-mark" aria-hidden="true">
+                            <Icon name=IconName::Projects />
+                        </span>
+                        <span class="brand-name">"Scopeboard"</span>
+                    </A>
+                </header>
+                <main class="page">
+                    <Outlet />
+                </main>
+            </div>
+        </div>
+    }
+}
+
+/// A navigation entry; the label doubles as tooltip in the collapsed bar.
+#[component]
+fn NavLink(href: &'static str, icon: IconName, label: &'static str, #[prop(optional)] exact: bool) -> impl IntoView {
+    let location = use_location();
+    let active = move || {
+        let path = location.pathname.get();
+        if exact { path == href } else { path == href || path.starts_with(&format!("{href}/")) }
+    };
+    view! {
+        <a href=href class="nav-link" class:active=active aria-current=move || active().then_some("page") title=label>
+            <Icon name=icon />
+            <span class="nav-label">{label}</span>
+        </a>
+    }
+}
+
+/// Quick access to the projects, below the overview entry.
+#[component]
+fn SidebarProjects() -> impl IntoView {
+    let live = use_live();
+    let location = use_location();
+    let projects = Resource::new(move || live.get(), |_| async { api::list_projects().await.unwrap_or_default() });
+    view! {
+        <Transition fallback=|| ()>
+            {move || {
+                projects
+                    .get()
+                    .filter(|list| !list.is_empty())
+                    .map(|list| {
+                        view! {
+                            <ul class="nav-projects">
+                                {list
+                                    .into_iter()
+                                    .map(|project| {
+                                        let href = format!("/p/{}", project.slug);
+                                        let prefix = format!("{href}/");
+                                        let target = href.clone();
+                                        let active = move || {
+                                            let path = location.pathname.get();
+                                            path == target || path.starts_with(&prefix)
+                                        };
+                                        view! {
+                                            <li>
+                                                <a
+                                                    href=href
+                                                    class="nav-project"
+                                                    class:active=active
+                                                    title=project.name.clone()
+                                                >
+                                                    <span class="project-key">{project.key.clone()}</span>
+                                                    <span class="nav-label">{project.name.clone()}</span>
+                                                </a>
+                                            </li>
+                                        }
+                                    })
+                                    .collect_view()}
+                            </ul>
+                        }
+                    })
+            }}
+        </Transition>
+    }
+}
+
+#[component]
+fn AdminLinks() -> impl IntoView {
     let session = expect_context::<Session>();
     view! {
-        <header class="topbar">
-            <A href="/" attr:class="brand">
-                <span class="logo">"◧"</span>
-                " Scopeboard"
-            </A>
-            <nav class="topnav">
-                <A href="/">"Projekte"</A>
-                <A href="/entwuerfe">"Entwürfe"</A>
-                <Transition fallback=|| ()>
-                    {move || Suspend::new(async move {
-                        let user = session.0.await;
-                        user.map(|user| {
-                            let admin = user.role.is_admin();
-                            view! {
-                                {admin.then(|| view! { <A href="/admin/konten">"Konten"</A> })}
-                                <A href="/konto" attr:class="user">
-                                    {user.display_name.clone()}
-                                    <span class="role">{user.role.label()}</span>
-                                </A>
-                                <form method="post" action="/abmelden" class="inline">
-                                    <button type="submit" class="link">"Abmelden"</button>
-                                </form>
+        <Transition fallback=|| ()>
+            {move || {
+                session
+                    .0
+                    .get()
+                    .flatten()
+                    .filter(|user| user.role.is_admin())
+                    .map(|_| {
+                        view! {
+                            <div class="nav-section">"Administration"</div>
+                            <NavLink href="/admin/konten" icon=IconName::Users label="Konten" />
+                        }
+                    })
+            }}
+        </Transition>
+    }
+}
+
+/// Light, dark or following the operating system.
+#[component]
+fn ThemeSwitch() -> impl IntoView {
+    let theme = RwSignal::new(prefs::initial_theme());
+    view! {
+        <div class="theme-switch" role="radiogroup" aria-label="Farbschema">
+            {Theme::ALL
+                .into_iter()
+                .map(|option| {
+                    let icon = match option {
+                        Theme::Light => IconName::Sun,
+                        Theme::Dark => IconName::Moon,
+                        Theme::System => IconName::System,
+                    };
+                    view! {
+                        <button
+                            role="radio"
+                            title=option.label()
+                            aria-checked=move || if theme.get() == option { "true" } else { "false" }
+                            class:active=move || theme.get() == option
+                            on:click=move |_| {
+                                theme.set(option);
+                                prefs::store(THEME_COOKIE, "data-theme", option.as_str());
                             }
-                        })
-                    })}
-                </Transition>
-            </nav>
-        </header>
-        <main class="page">
-            <Outlet />
-        </main>
+                        >
+                            <Icon name=icon label=option.label() />
+                        </button>
+                    }
+                })
+                .collect_view()}
+        </div>
+    }
+}
+
+#[component]
+fn SidebarAccount() -> impl IntoView {
+    let session = expect_context::<Session>();
+    view! {
+        <Transition fallback=|| ()>
+            {move || {
+                session
+                    .0
+                    .get()
+                    .flatten()
+                    .map(|user| {
+                        let initials = util::initials(&user.display_name);
+                        view! {
+                            <div class="account">
+                                <a href="/konto" class="account-link" title="Konto">
+                                    <span class="avatar" aria-hidden="true">{initials}</span>
+                                    <span class="account-text nav-label">
+                                        <span class="account-name">{user.display_name.clone()}</span>
+                                        <span class="account-role">{user.role.label()}</span>
+                                    </span>
+                                </a>
+                                <form method="post" action="/abmelden">
+                                    <button type="submit" class="icon-button" title="Abmelden">
+                                        <Icon name=IconName::Logout label="Abmelden" />
+                                    </button>
+                                </form>
+                            </div>
+                        }
+                    })
+            }}
+        </Transition>
     }
 }
 

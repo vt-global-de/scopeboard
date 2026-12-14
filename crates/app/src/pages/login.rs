@@ -1,4 +1,6 @@
 use leptos::prelude::*;
+
+use crate::icons::{Icon, IconName};
 use leptos_meta::Title;
 use leptos_router::hooks::use_query_map;
 
@@ -14,7 +16,7 @@ pub fn LoginPage() -> impl IntoView {
         <main class="login">
             <form method="post" action="/anmelden" class="card login-box">
                 <h1>
-                    <span class="logo">"◧"</span>
+                    <span class="logo"><Icon name=IconName::Projects /></span>
                     " Scopeboard"
                 </h1>
                 <p class="muted">"Versionierte Projektpläne für dich und deine KI"</p>
@@ -45,7 +47,7 @@ pub fn SetupPage() -> impl IntoView {
         <main class="login">
             <form method="post" action="/einrichten" class="card login-box">
                 <h1>
-                    <span class="logo">"◧"</span>
+                    <span class="logo"><Icon name=IconName::Projects /></span>
                     " Scopeboard einrichten"
                 </h1>
                 <p class="muted">

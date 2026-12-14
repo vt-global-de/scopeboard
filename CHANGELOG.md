@@ -4,6 +4,24 @@ Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
 
 ## Unreleased
 
+### Gestaltung
+
+- Neue Farbwelt aus matten Waldtönen mit Moosgrün als Hauptfarbe und gedämpften Akzenten
+  (Bernstein für Hinweise, Rostrot für Fehler), für helles und dunkles Schema aus einer
+  Definition.
+- Ein- und ausklappbare Seitenleiste links statt Kopfzeile, mit Schnellzugriff auf alle
+  Projekte. Auf kleinen Bildschirmen öffnet sie sich als Overlay-Menü.
+- Umschalter Hell, Dunkel und System. Auswahl und Zustand der Seitenleiste bleiben im
+  Browser gespeichert und werden ohne Aufblitzen geladen.
+- Eigener Symbolsatz als SVG.
+
+### Betrieb
+
+- Versionierte Image-Tags entstehen nur noch aus Git-Tags und werden nie überschrieben.
+  Pushes auf `main` aktualisieren ausschließlich `latest`.
+
+## 0.1.0
+
 ### Neu
 
 - Kanban-Übersicht über Projektpläne in Git (`projekte/<slug>/SCOPE.md`, `board.yml`,

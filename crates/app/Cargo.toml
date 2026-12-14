@@ -18,7 +18,7 @@ wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
     "EventSource", "MessageEvent", "DragEvent", "DataTransfer", "HtmlElement", "HtmlInputElement",
     "HtmlTextAreaElement", "HtmlSelectElement", "Element", "Event", "EventTarget", "Window", "Navigator",
-    "Clipboard", "Location", "Document", "DomTokenList", "KeyboardEvent", "MouseEvent",
+    "Clipboard", "Location", "Document", "HtmlDocument", "DomTokenList", "KeyboardEvent", "MouseEvent",
 ] }
 wasm-bindgen-futures = "0.4"
 leptos_axum = { workspace = true, optional = true }

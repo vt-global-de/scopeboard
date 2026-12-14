@@ -92,9 +92,29 @@ pub fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
+/// Up to two initials for an avatar.
+pub fn initials(name: &str) -> String {
+    let mut letters = name.split_whitespace().filter_map(|word| word.chars().next()).flat_map(char::to_uppercase);
+    let first = letters.next();
+    let last = letters.last();
+    match (first, last) {
+        (Some(a), Some(b)) => format!("{a}{b}"),
+        (Some(a), None) => a.to_string(),
+        _ => "?".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn avatar_initials() {
+        assert_eq!(initials("Erste Admin"), "EA");
+        assert_eq!(initials("anna maria berg"), "AB");
+        assert_eq!(initials("admin"), "A");
+        assert_eq!(initials("  "), "?");
+    }
 
     #[test]
     fn formats_times() {
