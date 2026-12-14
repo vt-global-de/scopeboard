@@ -54,15 +54,17 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+# Server binary: default codegen units and no LTO keep release builds fast; for
+# a web service of this size the runtime difference is negligible.
 [profile.release]
-codegen-units = 1
-lto = "thin"
 strip = "debuginfo"
 
+# Browser bundle: download size matters, so optimise it fully.
 [profile.wasm-release]
 inherits = "release"
 opt-level = "z"
 lto = true
+codegen-units = 1
 panic = "abort"
 
 [[workspace.metadata.leptos]]

@@ -4,6 +4,11 @@ Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
 
 ## Unreleased
 
+### Betrieb
+
+- Pipeline beschleunigt: Test und Image-Build laufen parallel, der Server wird ohne LTO
+  gebaut (das WASM-Bundle bleibt voll optimiert), die doppelte WASM-Prüfung entfällt.
+
 ### Behoben
 
 - Das Kartenpräfix neuer Projekte ignoriert Zahlen im Namen (aus „Scopeboard 0.3" wird
