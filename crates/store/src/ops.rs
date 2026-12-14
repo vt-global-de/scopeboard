@@ -308,6 +308,15 @@ impl Operation {
                         "Der Schlüssel `{key}` ist ungültig (Großbuchstabe, danach bis zu neun Großbuchstaben oder Ziffern)."
                     )));
                 }
+                // Card ids must stay unambiguous across projects.
+                if let Some(other) =
+                    snapshot.projects.values().find(|p| p.board.as_ref().is_some_and(|b| b.key.eq_ignore_ascii_case(&key)))
+                {
+                    return Err(OpError::Invalid(format!(
+                        "Das Kartenpräfix `{key}` verwendet schon das Projekt `{}`. Bitte ein anderes wählen.",
+                        other.slug
+                    )));
+                }
                 let board = BoardFile::new(&name, &key, &new.description, repo_files(&new.repos)?);
                 board.validate().map_err(|e| OpError::Invalid(e.to_string()))?;
                 check_size(&new.scope)?;
@@ -693,6 +702,15 @@ mod tests {
             Operation::CreateProject { project: new.clone() }.apply(&snapshot, &blobs, &[]),
             Err(OpError::ProjectExists("x".into()))
         );
+        // The key of project `x` is taken, regardless of case.
+        new.slug = "anderes".into();
+        new.key = "x".into();
+        let taken = Operation::CreateProject { project: new.clone() }.apply(&snapshot, &blobs, &[]);
+        match taken {
+            Err(OpError::Invalid(message)) => assert!(message.contains("Kartenpräfix"), "{message}"),
+            other => panic!("expected a taken key, got {other:?}"),
+        }
+        new.key = "np".into();
         new.slug = "Bad Slug".into();
         assert!(Operation::CreateProject { project: new }.apply(&snapshot, &blobs, &[]).is_err());
     }

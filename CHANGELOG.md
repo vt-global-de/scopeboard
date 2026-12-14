@@ -2,6 +2,15 @@
 
 Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
 
+## Unreleased
+
+### Behoben
+
+- Das Kartenpräfix neuer Projekte ignoriert Zahlen im Namen (aus „Scopeboard 0.3" wird
+  `SCOP` statt `S03`) und wird eindeutig vorgeschlagen. Ein schon vergebenes Präfix
+  lehnt der Server ab, damit Karten-IDs projektübergreifend eindeutig bleiben. Das
+  Formular zeigt, wie die Karten-IDs aussehen werden.
+
 ## 0.2.0 - 2026-12-14
 
 ### Gestaltung

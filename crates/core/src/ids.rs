@@ -92,6 +92,10 @@ pub fn key_from_name(name: &str) -> String {
         .map(|w| slugify(w).to_ascii_uppercase())
         .filter(|w| !w.is_empty())
         .collect();
+    // Version numbers and years ("Relaunch 2026", "Scopeboard 0.3") do not
+    // make a good prefix; use them only if nothing else is left.
+    let lettered: Vec<String> = words.iter().filter(|w| w.chars().any(|c| c.is_ascii_alphabetic())).cloned().collect();
+    let words = if lettered.is_empty() { words } else { lettered };
     let mut key: String = if words.len() > 1 {
         words.iter().filter_map(|w| w.chars().next()).take(5).collect()
     } else {
@@ -103,6 +107,25 @@ pub fn key_from_name(name: &str) -> String {
     }
     key.truncate(10);
     key
+}
+
+/// Makes a proposed key unique among `taken` by appending a number:
+/// `WEB`, `WEB2`, `WEB3` … (within the ten-character limit).
+pub fn unique_key(base: &str, taken: &[String]) -> String {
+    let is_taken = |candidate: &str| taken.iter().any(|t| t.eq_ignore_ascii_case(candidate));
+    if !is_taken(base) {
+        return base.to_string();
+    }
+    for n in 2u32.. {
+        let suffix = n.to_string();
+        let mut stem = base.to_string();
+        stem.truncate(10 - suffix.len());
+        let candidate = format!("{stem}{suffix}");
+        if !is_taken(&candidate) {
+            return candidate;
+        }
+    }
+    unreachable!("the number range is unbounded")
 }
 
 #[cfg(test)]
@@ -150,8 +173,20 @@ mod tests {
     fn keys_from_names() {
         assert_eq!(key_from_name("Scopeboard"), "SCOP");
         assert_eq!(key_from_name("GitLab Onboarding Plan"), "GOP");
-        assert_eq!(key_from_name("2026 Ziele"), "P2Z");
-        assert!(is_valid_key(&key_from_name("2026 Ziele")));
+        assert_eq!(key_from_name("2026 Ziele"), "ZIEL");
+        assert_eq!(key_from_name("Scopeboard 0.3"), "SCOP");
+        assert_eq!(key_from_name("Sprint 0 Website"), "SW");
+        assert_eq!(key_from_name("2026"), "P2026");
+        assert!(is_valid_key(&key_from_name("2026")));
         assert_eq!(key_from_name(""), "P");
+    }
+
+    #[test]
+    fn unique_keys() {
+        let taken = vec!["WEB".to_string(), "web2".to_string(), "ABCDEFGHIJ".to_string()];
+        assert_eq!(unique_key("APP", &taken), "APP");
+        assert_eq!(unique_key("WEB", &taken), "WEB3");
+        assert_eq!(unique_key("ABCDEFGHIJ", &taken), "ABCDEFGHI2");
+        assert!(is_valid_key(&unique_key("ABCDEFGHIJ", &taken)));
     }
 }

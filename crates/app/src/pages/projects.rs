@@ -2,7 +2,7 @@ use leptos::prelude::*;
 use leptos_meta::Title;
 use leptos_router::components::A;
 use leptos_router::hooks::use_navigate;
-use scopeboard_core::ids::{key_from_name, slugify};
+use scopeboard_core::ids::{format_card_id, key_from_name, slugify, unique_key};
 use scopeboard_core::model::{ProjectSummary, StorageStatus, WriteOutcome};
 
 use crate::api::{create_project, error_text, get_storage_status, list_projects};
@@ -126,14 +126,21 @@ fn NewProjectForm(on_close: impl Fn() + Send + Sync + Clone + 'static) -> impl I
     let notice = RwSignal::new(None::<Notice>);
     let live = use_live();
     let navigate = use_navigate();
+    // Keys in use, so the proposal is unique (the server checks again).
+    let taken = Resource::new(
+        || (),
+        |_| async { list_projects().await.map(|list| list.into_iter().map(|p| p.key).collect::<Vec<_>>()).unwrap_or_default() },
+    );
 
     Effect::new(move |_| {
         let n = name.get();
+        let taken = taken.get().unwrap_or_default();
         if !slug_touched.get_untracked() {
             slug.set(slugify(&n));
         }
         if !key_touched.get_untracked() {
-            key.set(key_from_name(&n));
+            let proposal = key_from_name(&n);
+            key.set(if n.trim().is_empty() { String::new() } else { unique_key(&proposal, &taken) });
         }
     });
 
@@ -174,6 +181,16 @@ fn NewProjectForm(on_close: impl Fn() + Send + Sync + Clone + 'static) -> impl I
             <label>
                 "Kartenpräfix"
                 <input type="text" bind:value=key on:input=move |_| key_touched.set(true) required pattern="[A-Z][A-Z0-9]{0,9}" />
+                <small class="muted">
+                    {move || {
+                        let k = key.get();
+                        if k.is_empty() {
+                            "Karten bekommen fortlaufende IDs mit diesem Präfix.".to_string()
+                        } else {
+                            format!("Karten heißen {}, {} …", format_card_id(&k, 1), format_card_id(&k, 2))
+                        }
+                    }}
+                </small>
             </label>
             <label class="wide">"Beschreibung" <input type="text" bind:value=description maxlength="300" /></label>
             <div class="actions wide">
