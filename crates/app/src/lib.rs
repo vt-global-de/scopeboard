@@ -20,9 +20,13 @@ use leptos_router::hooks::use_location;
 use leptos_router::path;
 use scopeboard_core::model::UserInfo;
 
+use crate::components::{ConfirmDialog, ConfirmHost};
 use crate::icons::{Icon, IconName};
 use crate::pages::*;
 use crate::prefs::{NAV_COOKIE, THEME_COOKIE, Theme};
+
+/// Version of this build, shown in the interface.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// HTML document around the application, rendered on the server only.
 pub fn shell(options: LeptosOptions) -> impl IntoView {
@@ -126,6 +130,7 @@ fn connect_events(live: Live) {
 
 #[component]
 fn Layout() -> impl IntoView {
+    let dialog = ConfirmDialog::provide();
     let collapsed = RwSignal::new(prefs::initial_nav_collapsed());
     // Off-canvas menu on small screens; closes on every navigation.
     let open = RwSignal::new(false);
@@ -166,6 +171,7 @@ fn Layout() -> impl IntoView {
                 <div class="sidebar-foot">
                     <ThemeSwitch />
                     <SidebarAccount />
+                    <div class="version" title=format!("Scopeboard {VERSION}")>{format!("v{VERSION}")}</div>
                 </div>
             </aside>
             <div class="scrim" on:click=move |_| open.set(false)></div>
@@ -185,20 +191,29 @@ fn Layout() -> impl IntoView {
                     <Outlet />
                 </main>
             </div>
+            <ConfirmHost dialog />
         </div>
     }
 }
 
 /// A navigation entry; the label doubles as tooltip in the collapsed bar.
 #[component]
-fn NavLink(href: &'static str, icon: IconName, label: &'static str, #[prop(optional)] exact: bool) -> impl IntoView {
+fn NavLink(
+    href: &'static str,
+    icon: IconName,
+    label: &'static str,
+    #[prop(optional)] exact: bool,
+    /// Administration entries use the second accent colour.
+    #[prop(optional)]
+    admin: bool,
+) -> impl IntoView {
     let location = use_location();
     let active = move || {
         let path = location.pathname.get();
         if exact { path == href } else { path == href || path.starts_with(&format!("{href}/")) }
     };
     view! {
-        <a href=href class="nav-link" class:active=active aria-current=move || active().then_some("page") title=label>
+        <a href=href class="nav-link" class:admin=admin class:active=active aria-current=move || active().then_some("page") title=label>
             <Icon name=icon />
             <span class="nav-label">{label}</span>
         </a>
@@ -267,7 +282,7 @@ fn AdminLinks() -> impl IntoView {
                     .map(|_| {
                         view! {
                             <div class="nav-section">"Administration"</div>
-                            <NavLink href="/admin/konten" icon=IconName::Users label="Konten" />
+                            <NavLink href="/admin/konten" icon=IconName::Users label="Konten" admin=true />
                         }
                     })
             }}

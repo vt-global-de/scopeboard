@@ -4,7 +4,7 @@ use leptos_router::components::A;
 use scopeboard_core::model::{ConflictResolution, DraftStatus, DraftSummary, FieldConflict, MergeSide};
 
 use crate::api::{discard_draft, error_text, list_drafts, retry_draft};
-use crate::components::{ErrorBox, Loading, NoticeBar, confirm};
+use crate::components::{ErrorBox, Loading, NoticeBar, use_confirm};
 use crate::util::{Notice, format_time, outcome_notice};
 use crate::{can_edit, use_live};
 
@@ -61,6 +61,7 @@ fn DraftItem(draft: DraftSummary, notice: RwSignal<Option<Notice>>) -> impl Into
         Some(Err(e)) => notice.set(Some(Notice::Error(error_text(&e)))),
         None => {}
     });
+    let dialog = use_confirm();
     let discard = Action::new(move |_: &()| async move {
         let result = discard_draft(id).await;
         live.bump();
@@ -114,9 +115,9 @@ fn DraftItem(draft: DraftSummary, notice: RwSignal<Option<Notice>>) -> impl Into
                         class="danger"
                         disabled=move || discard.pending().get()
                         on:click=move |_| {
-                            if confirm("Diesen Entwurf verwerfen? Die Änderung geht verloren.") {
+                            dialog.ask("Diesen Entwurf verwerfen? Die Änderung geht verloren.", "Verwerfen", move || {
                                 discard.dispatch(());
-                            }
+                            });
                         }
                     >
                         "Verwerfen"

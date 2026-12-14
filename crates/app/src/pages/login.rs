@@ -32,6 +32,7 @@ pub fn LoginPage() -> impl IntoView {
                 </label>
                 <button type="submit" class="primary">"Anmelden"</button>
             </form>
+            <p class="login-version">{format!("Scopeboard v{}", crate::VERSION)}</p>
         </main>
     }
 }
@@ -80,6 +81,7 @@ pub fn SetupPage() -> impl IntoView {
                 </label>
                 <button type="submit" class="primary">"Admin-Konto anlegen"</button>
             </form>
+            <p class="login-version">{format!("Scopeboard v{}", crate::VERSION)}</p>
         </main>
     }
 }

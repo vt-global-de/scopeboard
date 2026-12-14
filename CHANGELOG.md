@@ -6,14 +6,19 @@ Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
 
 ### Gestaltung
 
-- Neue Farbwelt aus matten Waldtönen mit Moosgrün als Hauptfarbe und gedämpften Akzenten
-  (Bernstein für Hinweise, Rostrot für Fehler), für helles und dunkles Schema aus einer
-  Definition.
+- Neue, ruhige Gestaltung in neutralem Hell und Dunkel mit geringer Sättigung. Ein
+  gedämpftes Waldgrün ist der Hauptakzent, ein gedämpftes Schieferblau kennzeichnet die
+  Administration; Bernstein und Rostrot bleiben Hinweisen und Fehlern vorbehalten.
+  Alle Textfarben erfüllen WCAG AA.
 - Ein- und ausklappbare Seitenleiste links statt Kopfzeile, mit Schnellzugriff auf alle
   Projekte. Auf kleinen Bildschirmen öffnet sie sich als Overlay-Menü.
 - Umschalter Hell, Dunkel und System. Auswahl und Zustand der Seitenleiste bleiben im
   Browser gespeichert und werden ohne Aufblitzen geladen.
 - Eigener Symbolsatz als SVG.
+- Eigener Bestätigungsdialog statt Browser-Abfrage beim Löschen, Widerrufen und Verwerfen.
+- Rückmeldungen erscheinen als Toast; Bestätigungen verschwinden von selbst, Warnungen und
+  Fehler bleiben bis zum Schließen.
+- Versionsnummer in der Seitenleiste und auf der Anmeldeseite.
 
 ### Betrieb
 

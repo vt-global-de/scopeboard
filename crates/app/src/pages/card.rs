@@ -8,7 +8,7 @@ use super::project::ProjectCtx;
 use crate::api::{
     delete_card, error_text, get_card, get_card_history, get_card_version, move_card, restore_card, save_card, toggle_task,
 };
-use crate::components::{ErrorBox, Loading, Markdown, NoticeBar, confirm};
+use crate::components::{ErrorBox, Loading, Markdown, NoticeBar, use_confirm};
 use crate::util::{Notice, format_time, outcome_notice, parse_labels, short, source_label};
 use crate::{can_edit, use_live};
 
@@ -111,6 +111,7 @@ fn CardView(
         }
     });
 
+    let dialog = use_confirm();
     let delete = Action::new(move |_: &()| {
         let (slug, id, version) = (slug.clone(), id.clone(), version.clone());
         async move {
@@ -184,9 +185,9 @@ fn CardView(
                             class="danger"
                             disabled=move || delete.pending().get()
                             on:click=move |_| {
-                                if confirm("Diese Karte löschen? Sie bleibt im Git-Verlauf erhalten.") {
+                                dialog.ask("Diese Karte löschen? Sie bleibt im Git-Verlauf erhalten.", "Löschen", move || {
                                     delete.dispatch(());
-                                }
+                                });
                             }
                         >
                             "Löschen"

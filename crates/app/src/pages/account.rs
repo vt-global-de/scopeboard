@@ -2,7 +2,7 @@ use leptos::prelude::*;
 use leptos_meta::Title;
 
 use crate::api::{change_password, create_api_token, delete_api_token, error_text, list_api_tokens};
-use crate::components::{ErrorBox, Loading, NoticeBar, confirm};
+use crate::components::{ErrorBox, Loading, NoticeBar, use_confirm};
 use crate::util::{Notice, format_time};
 
 #[component]
@@ -83,6 +83,7 @@ fn ApiTokens() -> impl IntoView {
         Some(Err(e)) => notice.set(Some(Notice::Error(error_text(&e)))),
         None => {}
     });
+    let dialog = use_confirm();
     let delete = Action::new(move |id: &i64| {
         let id = *id;
         async move { delete_api_token(id).await }
@@ -140,9 +141,9 @@ fn ApiTokens() -> impl IntoView {
                                                         <button
                                                             class="danger small"
                                                             on:click=move |_| {
-                                                                if confirm("Diesen Token widerrufen?") {
+                                                                dialog.ask("Diesen Token widerrufen?", "Widerrufen", move || {
                                                                     delete.dispatch(id);
-                                                                }
+                                                                });
                                                             }
                                                         >
                                                             "Widerrufen"

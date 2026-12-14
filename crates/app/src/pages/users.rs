@@ -3,7 +3,7 @@ use leptos_meta::Title;
 use scopeboard_core::model::{AccountSummary, Role};
 
 use crate::api::{create_user, delete_user, error_text, list_users, reset_user_password, update_user};
-use crate::components::{ErrorBox, Loading, NoticeBar, confirm};
+use crate::components::{ErrorBox, Loading, NoticeBar, use_confirm};
 use crate::util::{Notice, format_time};
 
 const ROLES: [Role; 3] = [Role::Viewer, Role::Editor, Role::Admin];
@@ -16,30 +16,35 @@ pub fn UsersPage() -> impl IntoView {
     let reload = move || version.update(|v| *v += 1);
 
     view! {
-        <Title text="Konten" />
-        <div class="page-head">
-            <h1>"Konten"</h1>
-        </div>
-        <NoticeBar notice />
-        <NewUserForm notice on_created=reload />
-        <Transition fallback=|| view! { <Loading /> }>
-            {move || Suspend::new(async move {
-                match users.await {
-                    Ok(list) => view! {
-                        <table class="table users">
-                            <thead>
-                                <tr><th>"Konto"</th><th>"Anzeigename"</th><th>"E-Mail"</th><th>"Rolle"</th><th>"Gesperrt"</th><th>"Letzte Anmeldung"</th><th></th></tr>
-                            </thead>
-                            <tbody>
-                                {list.into_iter().map(|u| view! { <UserRow user=u notice on_change=reload /> }).collect_view()}
-                            </tbody>
-                        </table>
+        <div class="admin-area">
+            <Title text="Konten" />
+            <div class="page-head">
+                <div>
+                    <span class="eyebrow">"Administration"</span>
+                    <h1>"Konten"</h1>
+                </div>
+            </div>
+            <NoticeBar notice />
+            <NewUserForm notice on_created=reload />
+            <Transition fallback=|| view! { <Loading /> }>
+                {move || Suspend::new(async move {
+                    match users.await {
+                        Ok(list) => view! {
+                            <table class="table users">
+                                <thead>
+                                    <tr><th>"Konto"</th><th>"Anzeigename"</th><th>"E-Mail"</th><th>"Rolle"</th><th>"Gesperrt"</th><th>"Letzte Anmeldung"</th><th></th></tr>
+                                </thead>
+                                <tbody>
+                                    {list.into_iter().map(|u| view! { <UserRow user=u notice on_change=reload /> }).collect_view()}
+                                </tbody>
+                            </table>
+                        }
+                        .into_any(),
+                        Err(e) => view! { <ErrorBox error=e /> }.into_any(),
                     }
-                    .into_any(),
-                    Err(e) => view! { <ErrorBox error=e /> }.into_any(),
-                }
-            })}
-        </Transition>
+                })}
+            </Transition>
+        </div>
     }
 }
 
@@ -150,6 +155,7 @@ fn UserRow(
         Some(Err(e)) => notice.set(Some(Notice::Error(error_text(&e)))),
         None => {}
     });
+    let dialog = use_confirm();
     let delete = Action::new(move |_: &()| async move { delete_user(id).await });
     Effect::new(move |_| match delete.value().get() {
         Some(Ok(())) => {
@@ -174,9 +180,9 @@ fn UserRow(
                 <button
                     class="small danger"
                     on:click=move |_| {
-                        if confirm(&format!("Konto `{}` löschen?", username.get_value())) {
+                        dialog.ask(format!("Konto `{}` löschen?", username.get_value()), "Löschen", move || {
                             delete.dispatch(());
-                        }
+                        });
                     }
                 >
                     "Löschen"
