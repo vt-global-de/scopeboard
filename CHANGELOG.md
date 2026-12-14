@@ -19,6 +19,8 @@ Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
 
 - Versionierte Image-Tags entstehen nur noch aus Git-Tags und werden nie überschrieben.
   Pushes auf `main` aktualisieren ausschließlich `latest`.
+- Schnellere Pipeline: Das Image wird nur noch einmal gebaut, Smoke-Test und Scan laufen
+  parallel, und ein dauerhafter BuildKit-Builder auf dem Runner behält den Cargo-Cache.
 
 ## 0.1.0
 

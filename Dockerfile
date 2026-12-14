@@ -25,7 +25,7 @@ COPY style ./style
 COPY public ./public
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry,id=scopeboard-cargo-registry \
-    --mount=type=cache,target=/src/target,id=scopeboard-target \
+    --mount=type=cache,target=/src/target,id=scopeboard-target,sharing=locked \
     cargo leptos build --release \
     && install -D -m 0755 target/release/scopeboard /out/scopeboard \
     && cp -r target/site /out/site
