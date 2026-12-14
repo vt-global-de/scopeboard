@@ -24,6 +24,8 @@ Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
 
 ### Sicherheit
 
+- Runtime-Image spielt beim Build die Debian-Sicherheitsupdates ein (u. a. glibc
+  CVE-2026-136270, zstd CVE-2026-124851).
 - Admins setzen Passwörter über ein verdecktes Formular mit Wiederholung.
 - Sitzungs-Cookie mit `HttpOnly` und `SameSite=Lax`, optional `Secure`.
 - Herkunftsprüfung für schreibende Browser-Anfragen, CSP mit Nonce,

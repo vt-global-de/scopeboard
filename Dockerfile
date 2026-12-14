@@ -32,7 +32,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=scopeboard-cargo-regi
 
 FROM debian:${DEBIAN_RELEASE}-slim AS runtime
 
+# Upgrade first: the base image lags behind Debian security fixes (glibc, zstd, ...).
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ca-certificates git tini \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 scopeboard \
