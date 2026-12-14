@@ -1,0 +1,136 @@
+# Scopeboard-Roadmap bis 1.0.0
+
+Scopeboard ist ein Projektmanagement-Werkzeug: Projektpläne liegen als Markdown in Git,
+Scopeboard macht sie als Kanban-Board sichtbar und bearbeitbar. Bis 1.0.0 soll dieses
+Grundkonzept zuverlässig funktionieren und modern aussehen, ohne den Funktionsumfang
+aufzublähen.
+
+Die Roadmap beschreibt Richtung und Reihenfolge, keine Termine. Erkenntnisse aus dem
+Betrieb können Punkte verschieben. Verfügbar ist eine Funktion erst, wenn sie im
+CHANGELOG eines Releases steht.
+
+## Releases
+
+- 0.x-Versionen werden in GitLab getaggt (`v0.x.y`) und als Image veröffentlicht. Sie
+  laufen intern in dev und bei Bedarf in test.
+- Die Veröffentlichung auf GitHub beginnt mit 1.0.0.
+- Bis 1.0.0 dürfen sich Dateiformat und REST-API noch ändern. Jede Änderung daran steht
+  im CHANGELOG, mit Hinweisen zur Umstellung.
+
+## 0.1 — Grundgerüst · Veröffentlicht
+
+- Board, Karten, Scope, Verlauf, Markdown-Import und Entwürfe mit Konfliktauflösung.
+- Git-Betriebsarten `local` und `remote`, Live-Aktualisierung, REST-API mit API-Tokens.
+- PostgreSQL, Ersteinrichtung im Browser, Container-Image und GitLab-CI.
+
+## 0.2 — Gestaltung und Navigation
+
+Ziel: eine ruhige, moderne Arbeitsumgebung.
+
+- Farbwelt aus matten, gedeckten Waldtönen. Eine Hauptfarbe (Moosgrün) und höchstens
+  zwei zurückhaltende Akzente (etwa warmes Bernstein für Hinweise und ein gedämpftes
+  Rostrot für Fehler und Löschen). Keine bunten Flächen.
+- Gestaltungssystem mit Design-Tokens für Farben, Abstände, Radien, Schatten und Schrift,
+  einheitlich für helles und dunkles Theme.
+- Ein- und ausklappbare Seitenleiste links statt Kopfzeile: Projekte, Entwürfe, Konto,
+  Administration. Der Zustand bleibt gespeichert. Auf dem Smartphone wird daraus ein
+  Overlay-Menü.
+- Umschalter Hell, Dunkel und System, gespeichert pro Konto und als Cookie, damit beim
+  Laden nichts aufblitzt.
+- Einheitliche Bausteine: Schaltflächen, Felder, Auswahllisten, Tabs, Badges, leere
+  Zustände, Ladeanzeigen. Eigene Dialoge und Benachrichtigungen (Toasts) statt
+  Browser-`confirm`.
+- Ein schlanker eigener Symbolsatz als SVG, ohne externe Abhängigkeiten.
+- Lesbarkeit und Barrierefreiheit: Kontraste nach WCAG AA, sichtbarer Fokus,
+  Tastaturbedienung, Unterstützung von `prefers-reduced-motion`.
+
+## 0.3 — Sprachen
+
+Ziel: Scopeboard vollständig auf Deutsch und Englisch.
+
+- Umschalter DE/EN in der Seitenleiste, gespeichert pro Konto. Der Startwert kommt aus
+  `Accept-Language`.
+- Alle Texte der Oberfläche, Fehlermeldungen des Servers und der API in beiden
+  Sprachen. Datums- und Zahlenformate passend zur Sprache.
+- Ein Test stellt sicher, dass in keiner Sprache ein Text fehlt.
+- Die Sprache des Planungs-Repos bleibt unabhängig davon. Commit-Texte und
+  Dateistrukturen ändern sich mit dem Umschalter nicht.
+
+## 0.4 — Administration
+
+Ziel: Konten und Zugriffe im Browser nachvollziehen und steuern.
+
+- Bereich *Administration* mit Unterseiten für Konten, Zugriffsprotokoll und System.
+- Konten: anlegen, bearbeiten, sperren, Passwort setzen, Rolle ändern, aktive Sitzungen
+  einsehen und beenden. Der letzte aktive Admin bleibt geschützt.
+- Zugriffsprotokoll in PostgreSQL: Anmeldungen (erfolgreich und fehlgeschlagen),
+  Abmeldungen, Ersteinrichtung, Passwort- und Rollenänderungen, API-Tokens anlegen und
+  löschen, gesperrte Anmeldeversuche. Mit Zeit, Konto, Client-Adresse und Ergebnis.
+  Filter nach Zeitraum, Konto und Ereignis, Export als CSV.
+- Aufbewahrungsdauer für das Protokoll einstellbar, alte Einträge werden automatisch
+  gelöscht.
+- Systemseite: Version, Git-Modus und Stand, letzter Abruf, offene Entwürfe,
+  Datenbankstatus, Speicherbelegung des Planungs-Repos.
+- Eigene Sitzungen unter *Konto* einsehen und beenden.
+
+## 0.5 — Projektmanagement im Kern
+
+Ziel: das Grundkonzept so gut beherrschen, dass es im Alltag Freude macht.
+
+- Board: flüssigeres Drag-and-drop mit Platzhalter, Tastaturbedienung,
+  WIP-Limits sichtbar, Spalten einklappbar.
+- Karten: Detailansicht als Seitenpanel neben dem Board, Markdown-Editor mit Vorschau,
+  Checklisten-Fortschritt auf der Karte, Fälligkeitsdatum, Priorität, Zuständige,
+  Labels in gedeckten Farben aus der Palette.
+- Filter und Suche im Board (Text, Label, Zuständige, Priorität) und eine globale Suche
+  über alle Projekte.
+- Projektübersicht mit Fortschritt, letzter Aktivität und Archiv für abgeschlossene
+  Projekte. Erledigte Karten lassen sich archivieren, ohne die Historie zu verlieren.
+- Verlauf: lesbarer Vergleich zwischen Kartenständen.
+
+## 0.6 — Stabilität, Datenbank und Betrieb
+
+Ziel: verlässlicher Betrieb ohne Überraschungen.
+
+- Datenbank: Migrationen mit Test gegen ein leeres und ein befülltes Schema,
+  regelmäßiges Aufräumen abgelaufener Sitzungen und alter Protokolleinträge, Indizes
+  für Protokoll und Entwürfe, Verbindungsabbrüche ohne Neustart überstehen.
+- Planungs-Repo: Konsistenzprüfung beim Start, `git gc` im Hintergrund,
+  CLI-Befehl zum Neuaufbau des Index aus Git.
+- Backup und Wiederherstellung dokumentiert und einmal durchgespielt (PostgreSQL-Dump und
+  Volume mit dem Planungs-Repo).
+- Optional JSON-Logs für Loki und ein Prometheus-Endpunkt mit den wichtigsten
+  Kennzahlen.
+- CI: `cargo audit` beziehungsweise `cargo deny` für Abhängigkeiten und Lizenzen,
+  Browser-Tests der wichtigsten Abläufe (Einrichtung, Anmeldung, Karte anlegen und
+  verschieben, Konflikt).
+- CI: Versionierte Image-Tags nur noch aus Git-Tags. Pushes auf `main` aktualisieren
+  ausschließlich `latest`, damit ein veröffentlichtes `0.x.y` nicht nachträglich
+  überschrieben wird.
+- GitLab-Release mit den Notizen aus dem CHANGELOG automatisch beim Tag anlegen.
+- Leistung mit großen Boards (mehrere hundert Karten) prüfen.
+
+## 0.9 — Freigabe-Vorbereitung
+
+Ziel: alles, was 1.0.0 verspricht, ist festgelegt und erprobt.
+
+- Dateiformat v1 (`SCOPE.md`, `board.yml`, `tasks/<ID>.md`) als Spezifikation
+  dokumentiert und eingefroren, mit Prüfung beim Einlesen und verständlichen
+  Fehlermeldungen bei ungültigen Dateien.
+- REST-API v1 dokumentiert (OpenAPI) und eingefroren.
+- Remote-Modus mit einem bestehenden GitLab-Planungs-Repo erprobt, inklusive
+  vorhandener Markdown-Dateien, Webhook und Wechsel von `local` auf `remote`.
+- Sicherheitsdurchsicht: Header, Sitzungen, Rechte, Abhängigkeiten.
+- Englische Dokumentation, Screenshots, LICENSE, CONTRIBUTING und SECURITY für GitHub.
+
+## 1.0.0 — Erste öffentliche Version
+
+- Veröffentlichung auf GitHub mit stabilem Dateiformat v1 und REST-API v1.
+- Ab hier gilt Semantic Versioning für Dateiformat, API und Konfiguration.
+
+## Nach 1.0.0 (Ideen)
+
+- Anmeldung über OIDC (Authentik) wie bei Scope.
+- Benachrichtigungen, zum Beispiel bei Fälligkeit oder Erwähnung.
+- MCP-Server und VS-Code-Erweiterung, damit KI-Assistenten direkt mit Boards arbeiten.
+- Mehrere Planungs-Repos pro Instanz.
