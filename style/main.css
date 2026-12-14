@@ -225,6 +225,14 @@ h3 { font-size: 1rem; font-weight: 620; }
 .theme-switch button:hover { color: var(--nav-text); }
 .theme-switch button.active { background: var(--surface); color: var(--accent); box-shadow: var(--shadow); }
 .theme-switch .icon { width: 17px; height: 17px; }
+.switches { display: flex; gap: 6px; }
+.switches .theme-switch { flex: 1; }
+.lang-switch { flex: none; display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: var(--nav-hover); }
+.lang-switch button { height: 30px; min-width: 30px; padding: 0 0.35rem; border: 0; border-radius: 7px; background: transparent; color: var(--nav-muted); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; cursor: pointer; }
+.lang-switch button:hover { color: var(--nav-text); }
+.lang-switch button.active { background: var(--surface); color: var(--accent); box-shadow: var(--shadow); }
+.login-lang { display: flex; justify-content: center; margin-top: 0.75rem; }
+.login-lang .lang-switch { background: var(--surface-2); }
 .account { display: flex; align-items: center; gap: 0.25rem; }
 .account-link { flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0.4rem; border-radius: 8px; color: var(--nav-text); }
 .account-link:hover { background: var(--nav-hover); color: var(--nav-text); }
@@ -244,7 +252,7 @@ h3 { font-size: 1rem; font-weight: 620; }
 :root[data-nav="collapsed"] .version { font-size: 0.65rem; }
 :root[data-nav="collapsed"] .nav-link, :root[data-nav="collapsed"] .nav-project { justify-content: center; padding-left: 0; padding-right: 0; }
 :root[data-nav="collapsed"] .project-key { min-width: 2.3rem; }
-:root[data-nav="collapsed"] .theme-switch { flex-direction: column; }
+:root[data-nav="collapsed"] .theme-switch, :root[data-nav="collapsed"] .switches, :root[data-nav="collapsed"] .lang-switch { flex-direction: column; }
 :root[data-nav="collapsed"] .account { flex-direction: column; }
 :root[data-nav="collapsed"] .account-link { justify-content: center; }
 
@@ -535,7 +543,7 @@ button.danger-solid:hover:not(:disabled) { filter: brightness(1.06); border-colo
   :root[data-nav="collapsed"] .sidebar-head { flex-direction: row; padding: 0.9rem 0.75rem 0.75rem 0.9rem; }
   :root[data-nav="collapsed"] .brand { flex: 1; }
   :root[data-nav="collapsed"] .nav-link, :root[data-nav="collapsed"] .nav-project { justify-content: flex-start; padding-left: 0.65rem; padding-right: 0.65rem; }
-  :root[data-nav="collapsed"] .theme-switch, :root[data-nav="collapsed"] .account { flex-direction: row; }
+  :root[data-nav="collapsed"] .theme-switch, :root[data-nav="collapsed"] .switches, :root[data-nav="collapsed"] .lang-switch, :root[data-nav="collapsed"] .account { flex-direction: row; }
   :root[data-nav="collapsed"] .account-link { justify-content: flex-start; }
 
   .mobile-bar {

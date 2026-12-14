@@ -1,21 +1,20 @@
 //! Small helpers shared by the pages.
 
-use scopeboard_core::model::{ChangeSource, WriteOutcome};
+use scopeboard_core::model::{ChangeSource, Role, WriteOutcome};
+
+use crate::i18n::{lang, t, tf, translate_message};
 
 /// Formats a Unix time as `13.12.2026, 14:05 UTC`.
 ///
 /// Server and browser must render the same text for hydration, so the time
 /// is always shown in UTC.
-pub fn format_time(secs: i64) -> String {
-    let days = secs.div_euclid(86_400);
-    let rest = secs.rem_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
-    format!("{day:02}.{month:02}.{year}, {:02}:{:02} UTC", rest / 3600, (rest % 3600) / 60)
-}
+pub use crate::i18n::{format_date, format_time};
 
-pub fn format_date(secs: i64) -> String {
+/// Date and time (UTC) of a Unix timestamp: year, month, day, hour, minute.
+pub fn civil_time(secs: i64) -> (i64, u32, u32, i64, i64) {
     let (year, month, day) = civil_from_days(secs.div_euclid(86_400));
-    format!("{day:02}.{month:02}.{year}")
+    let rest = secs.rem_euclid(86_400);
+    (year, month, day, rest / 3600, (rest % 3600) / 60)
 }
 
 /// Days since 1970-01-01 to a proleptic Gregorian date (H. Hinnant).
@@ -33,7 +32,23 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 }
 
 pub fn source_label(source: Option<ChangeSource>) -> &'static str {
-    source.map_or("Git", ChangeSource::label)
+    match source {
+        None => "Git",
+        Some(ChangeSource::Web) => "Dashboard",
+        Some(ChangeSource::Api) => "API",
+        Some(ChangeSource::Vscode) => "VS Code",
+        Some(ChangeSource::Ai) => t("KI-Werkzeug"),
+        Some(ChangeSource::Import) => "Import",
+        Some(ChangeSource::System) => t("System"),
+    }
+}
+
+pub fn role_label(role: Role) -> &'static str {
+    match role {
+        Role::Viewer => t("Lesen"),
+        Role::Editor => t("Bearbeiten"),
+        Role::Admin => t("Administration"),
+    }
 }
 
 /// Splits a comma separated label input.
@@ -74,16 +89,17 @@ impl Notice {
 pub fn outcome_notice(outcome: &WriteOutcome) -> Notice {
     match outcome {
         WriteOutcome::Saved { merged: true, .. } => {
-            Notice::Ok("Gespeichert und mit einer gleichzeitigen Änderung zusammengeführt.".into())
+            Notice::Ok(t("Gespeichert und mit einer gleichzeitigen Änderung zusammengeführt.").into())
         }
-        WriteOutcome::Saved { .. } => Notice::Ok("Gespeichert.".into()),
-        WriteOutcome::Unchanged => Notice::Ok("Keine Änderung.".into()),
-        WriteOutcome::Pending { reason, .. } => Notice::Warn(format!(
-            "Das Repo ist gerade nicht erreichbar. Die Änderung liegt als Entwurf vor und wird erneut versucht. ({reason})"
+        WriteOutcome::Saved { .. } => Notice::Ok(t("Gespeichert.").into()),
+        WriteOutcome::Unchanged => Notice::Ok(t("Keine Änderung.").into()),
+        WriteOutcome::Pending { reason, .. } => Notice::Warn(tf(
+            "Das Repo ist gerade nicht erreichbar. Die Änderung liegt als Entwurf vor und wird erneut versucht. ({0})",
+            &[&translate_message(lang(), reason)],
         )),
-        WriteOutcome::Conflict { conflicts, .. } => Notice::Warn(format!(
-            "Jemand hat gleichzeitig dieselben Felder geändert ({}). Die Änderung liegt als Entwurf vor und kann unter „Entwürfe“ aufgelöst werden.",
-            conflicts.iter().map(|c| c.label.as_str()).collect::<Vec<_>>().join(", ")
+        WriteOutcome::Conflict { conflicts, .. } => Notice::Warn(tf(
+            "Jemand hat gleichzeitig dieselben Felder geändert ({0}). Die Änderung liegt als Entwurf vor und kann unter „Entwürfe“ aufgelöst werden.",
+            &[&conflicts.iter().map(|c| translate_message(lang(), &c.label)).collect::<Vec<_>>().join(", ")],
         )),
     }
 }

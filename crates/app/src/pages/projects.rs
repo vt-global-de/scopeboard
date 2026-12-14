@@ -1,4 +1,6 @@
 use leptos::prelude::*;
+
+use crate::i18n::{t, tf};
 use leptos_meta::Title;
 use leptos_router::components::A;
 use leptos_router::hooks::use_navigate;
@@ -18,12 +20,12 @@ pub fn ProjectsPage() -> impl IntoView {
     let creating = RwSignal::new(false);
 
     view! {
-        <Title text="Projekte" />
+        <Title text=t("Projekte") />
         <div class="page-head">
-            <h1>"Projekte"</h1>
+            <h1>{t("Projekte")}</h1>
             <Show when=move || can_edit().get()>
                 <button class="primary" on:click=move |_| creating.update(|c| *c = !*c)>
-                    "Neues Projekt"
+                    {t("Neues Projekt")}
                 </button>
             </Show>
         </div>
@@ -39,11 +41,11 @@ pub fn ProjectsPage() -> impl IntoView {
                     Ok(list) if list.is_empty() => {
                         view! {
                             <div class="empty">
-                                <p>"Noch keine Projekte."</p>
+                                <p>{t("Noch keine Projekte.")}</p>
                                 <p class="muted">
-                                    "Lege ein Projekt an oder lege Ordner unter "
+                                    {t("Lege ein Projekt an oder lege Ordner unter ")}
                                     <code>"projekte/"</code>
-                                    " im Planungs-Repo an."
+                                    {t(" im Planungs-Repo an.")}
                                 </p>
                             </div>
                         }
@@ -66,7 +68,7 @@ pub fn ProjectsPage() -> impl IntoView {
 
 #[component]
 fn StorageLine(status: StorageStatus) -> impl IntoView {
-    let mode = if status.mode == "remote" { "Remote-Repo" } else { "Lokales Repo" };
+    let mode = if status.mode == "remote" { t("Remote-Repo") } else { t("Lokales Repo") };
     let remote = status.remote.clone().unwrap_or_default();
     let fetched = status.last_fetch_at.map(format_time);
     let drafts = status.pending_drafts;
@@ -74,9 +76,9 @@ fn StorageLine(status: StorageStatus) -> impl IntoView {
         <div class="storage" class:degraded=status.last_error.is_some()>
             <span>{mode} " · " <code>{status.branch.clone()}</code> " @ " <code>{short(&status.head).to_string()}</code></span>
             {(!remote.is_empty()).then(|| view! { <span class="muted">{remote}</span> })}
-            {fetched.map(|t| view! { <span class="muted">"Abgeglichen: " {t}</span> })}
-            {status.last_error.clone().map(|e| view! { <span class="warn">"Remote nicht erreichbar: " {e}</span> })}
-            {(drafts > 0).then(|| view! { <A href="/entwuerfe" attr:class="warn">{format!("{drafts} offene Entwürfe")}</A> })}
+            {fetched.map(|time| view! { <span class="muted">{t("Abgeglichen: ")} {time}</span> })}
+            {status.last_error.clone().map(|e| view! { <span class="warn">{t("Remote nicht erreichbar: ")} {e}</span> })}
+            {(drafts > 0).then(|| view! { <A href="/entwuerfe" attr:class="warn">{tf("{0} offene Entwürfe", &[&drafts])}</A> })}
         </div>
     }
 }
@@ -93,7 +95,7 @@ fn ProjectTile(project: ProjectSummary) -> impl IntoView {
                 <span class="key">{project.key.clone()}</span>
             </div>
             <p class="muted desc">{project.description.clone()}</p>
-            <div class="progress" title=format!("{} von {} erledigt", project.done, project.total)>
+            <div class="progress" title=tf("{0} von {1} erledigt", &[&project.done, &project.total])>
                 <div class="bar" style=format!("width: {percent}%")></div>
             </div>
             <ul class="column-counts">
@@ -110,7 +112,7 @@ fn ProjectTile(project: ProjectSummary) -> impl IntoView {
                     </p>
                 }
             })}
-            {(project.problems > 0).then(|| view! { <p class="warn small">{format!("{} Dateien nicht lesbar", project.problems)}</p> })}
+            {(project.problems > 0).then(|| view! { <p class="warn small">{tf("{0} Dateien nicht lesbar", &[&project.problems])}</p> })}
         </A>
     }
 }
@@ -171,31 +173,31 @@ fn NewProjectForm(on_close: impl Fn() + Send + Sync + Clone + 'static) -> impl I
                 create.dispatch(());
             }
         >
-            <h2>"Neues Projekt"</h2>
+            <h2>{t("Neues Projekt")}</h2>
             <NoticeBar notice />
-            <label>"Name" <input type="text" bind:value=name required maxlength="120" /></label>
+            <label>{t("Name")} <input type="text" bind:value=name required maxlength="120" /></label>
             <label>
-                "Ordner (Slug)"
+                {t("Ordner (Slug)")}
                 <input type="text" bind:value=slug on:input=move |_| slug_touched.set(true) required pattern="[a-z0-9][a-z0-9-]*" />
             </label>
             <label>
-                "Kartenpräfix"
+                {t("Kartenpräfix")}
                 <input type="text" bind:value=key on:input=move |_| key_touched.set(true) required pattern="[A-Z][A-Z0-9]{0,9}" />
                 <small class="muted">
                     {move || {
                         let k = key.get();
                         if k.is_empty() {
-                            "Karten bekommen fortlaufende IDs mit diesem Präfix.".to_string()
+                            t("Karten bekommen fortlaufende IDs mit diesem Präfix.").to_string()
                         } else {
-                            format!("Karten heißen {}, {} …", format_card_id(&k, 1), format_card_id(&k, 2))
+                            tf("Karten heißen {0}, {1} …", &[&format_card_id(&k, 1), &format_card_id(&k, 2)])
                         }
                     }}
                 </small>
             </label>
-            <label class="wide">"Beschreibung" <input type="text" bind:value=description maxlength="300" /></label>
+            <label class="wide">{t("Beschreibung")} <input type="text" bind:value=description maxlength="300" /></label>
             <div class="actions wide">
-                <button type="submit" class="primary" disabled=move || create.pending().get()>"Anlegen"</button>
-                <button type="button" on:click=move |_| close()>"Abbrechen"</button>
+                <button type="submit" class="primary" disabled=move || create.pending().get()>{t("Anlegen")}</button>
+                <button type="button" on:click=move |_| close()>{t("Abbrechen")}</button>
             </div>
         </form>
     }

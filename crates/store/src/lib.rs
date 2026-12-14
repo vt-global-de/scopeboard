@@ -884,6 +884,17 @@ impl Scopeboard {
         Ok(())
     }
 
+    /// Stores the preferred interface language of an account (`None`: browser).
+    pub async fn set_language(&self, user: &UserInfo, language: Option<&str>) -> Result<()> {
+        if let Some(lang) = language
+            && !matches!(lang, "de" | "en")
+        {
+            return Err(ServiceError::Invalid(format!("Unbekannte Sprache `{lang}`.")));
+        }
+        self.db.set_language(user.id, language.map(str::to_string)).await?;
+        Ok(())
+    }
+
     pub async fn list_api_tokens(&self, user: &UserInfo) -> Result<Vec<ApiTokenSummary>> {
         Ok(self.db.list_api_tokens(user.id).await?)
     }

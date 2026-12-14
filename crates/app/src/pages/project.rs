@@ -1,4 +1,6 @@
 use leptos::prelude::*;
+
+use crate::i18n::{t, tf};
 use leptos_meta::Title;
 use leptos_router::components::{A, Outlet};
 use leptos_router::hooks::use_params_map;
@@ -50,13 +52,13 @@ pub fn ProjectLayout() -> impl IntoView {
                 })}
             </Transition>
             <nav class="tabs">
-                <A href=link("") exact=true>"Board"</A>
-                <A href=link("/scope")>"Scope"</A>
-                <A href=link("/verlauf")>"Verlauf"</A>
-                <A href=link("/kontext")>"KI-Kontext"</A>
+                <A href=link("") exact=true>{t("Board")}</A>
+                <A href=link("/scope")>{t("Scope")}</A>
+                <A href=link("/verlauf")>{t("Verlauf")}</A>
+                <A href=link("/kontext")>{t("KI-Kontext")}</A>
                 <Show when=move || can_edit().get()>
-                    <A href=link("/import")>"Import"</A>
-                    <A href=link("/einstellungen")>"Einstellungen"</A>
+                    <A href=link("/import")>{t("Import")}</A>
+                    <A href=link("/einstellungen")>{t("Einstellungen")}</A>
                 </Show>
             </nav>
         </div>
@@ -99,7 +101,7 @@ pub fn ScopePage() -> impl IntoView {
     });
 
     view! {
-        <Title text="Scope" />
+        <Title text=t("Scope") />
         <NoticeBar notice />
         <Transition fallback=|| view! { <Loading /> }>
             {move || Suspend::new(async move {
@@ -120,11 +122,11 @@ pub fn ScopePage() -> impl IntoView {
                                                         base.set(d.version.clone());
                                                     });
                                                     editing.set(true);
-                                                }>"Bearbeiten"</button>
+                                                }>{t("Bearbeiten")}</button>
                                             </Show>
                                         </div>
                                         {if empty {
-                                            view! { <p class="muted">"Noch kein Scope beschrieben."</p> }.into_any()
+                                            view! { <p class="muted">{t("Noch kein Scope beschrieben.")}</p> }.into_any()
                                         } else {
                                             view! { <article class="card doc"><Markdown source=doc.with_value(|d| d.content.clone()) /></article> }.into_any()
                                         }}
@@ -140,8 +142,8 @@ pub fn ScopePage() -> impl IntoView {
                                 >
                                     <textarea class="markdown-input" bind:value=draft rows="28"></textarea>
                                     <div class="actions">
-                                        <button type="submit" class="primary" disabled=move || save.pending().get()>"Speichern"</button>
-                                        <button type="button" on:click=move |_| editing.set(false)>"Abbrechen"</button>
+                                        <button type="submit" class="primary" disabled=move || save.pending().get()>{t("Speichern")}</button>
+                                        <button type="button" on:click=move |_| editing.set(false)>{t("Abbrechen")}</button>
                                     </div>
                                 </form>
                             </Show>
@@ -163,11 +165,11 @@ pub fn HistoryPage() -> impl IntoView {
     let live = use_live();
     let history = Resource::new(move || (ctx.slug.get(), live.get()), |(slug, _)| get_history(slug));
     view! {
-        <Title text="Verlauf" />
+        <Title text=t("Verlauf") />
         <Transition fallback=|| view! { <Loading /> }>
             {move || Suspend::new(async move {
                 match history.await {
-                    Ok(commits) if commits.is_empty() => view! { <p class="muted">"Noch keine Änderungen."</p> }.into_any(),
+                    Ok(commits) if commits.is_empty() => view! { <p class="muted">{t("Noch keine Änderungen.")}</p> }.into_any(),
                     Ok(commits) => {
                         view! {
                             <ol class="history">
@@ -210,10 +212,10 @@ pub fn ContextPage() -> impl IntoView {
     let context = Resource::new(move || (ctx.slug.get(), live.get()), |(slug, _)| get_context(slug));
     let copied = RwSignal::new(false);
     view! {
-        <Title text="KI-Kontext" />
+        <Title text=t("KI-Kontext") />
         <p class="muted">
-            "Dieser Text fasst Scope, offene Karten und Arbeitsregeln für eine KI-Sitzung zusammen. "
-            "Werkzeuge holen ihn mit einem API-Token über "
+            {t("Dieser Text fasst Scope, offene Karten und Arbeitsregeln für eine KI-Sitzung zusammen. ")}
+            {t("Werkzeuge holen ihn mit einem API-Token über ")}
             <code>{move || format!("GET /api/v1/projects/{}/context", ctx.slug.get())}</code>
             "."
         </p>
@@ -228,7 +230,7 @@ pub fn ContextPage() -> impl IntoView {
                                 <button on:click=move |_| {
                                     copy_to_clipboard(&copy_text);
                                     copied.set(true);
-                                }>{move || if copied.get() { "Kopiert" } else { "In die Zwischenablage" }}</button>
+                                }>{move || if copied.get() { t("Kopiert") } else { t("In die Zwischenablage") }}</button>
                             </div>
                             <textarea class="markdown-input" readonly rows="30">{text}</textarea>
                         }
@@ -295,17 +297,17 @@ pub fn ImportPage() -> impl IntoView {
     });
 
     view! {
-        <Title text="Import" />
+        <Title text=t("Import") />
         <p class="muted">
-            "Übernimmt einen bestehenden Markdown-Plan: Aufgaben der obersten Ebene ("
+            {t("Übernimmt einen bestehenden Markdown-Plan: Aufgaben der obersten Ebene (")}
             <code>"- [ ] …"</code>
-            ") werden Karten, erledigte Aufgaben landen in der Erledigt-Spalte, die nächste Überschrift wird Label. "
-            "Der restliche Text kann als Scope übernommen werden."
+            {t(") werden Karten, erledigte Aufgaben landen in der Erledigt-Spalte, die nächste Überschrift wird Label. ")}
+            {t("Der restliche Text kann als Scope übernommen werden.")}
         </p>
         <NoticeBar notice />
-        <textarea class="markdown-input" rows="16" placeholder="Markdown einfügen …" bind:value=markdown></textarea>
+        <textarea class="markdown-input" rows="16" placeholder=t("Markdown einfügen …") bind:value=markdown></textarea>
         <div class="actions">
-            <button on:click=move |_| { check.dispatch(()); } disabled=move || check.pending().get()>"Vorschau"</button>
+            <button on:click=move |_| { check.dispatch(()); } disabled=move || check.pending().get()>{t("Vorschau")}</button>
         </div>
         {move || {
             preview
@@ -315,9 +317,9 @@ pub fn ImportPage() -> impl IntoView {
                     let has_scope = !p.scope.trim().is_empty();
                     view! {
                         <div class="card">
-                            <h2>{format!("{count} Karten")}</h2>
+                            <h2>{tf("{0} Karten", &[&count])}</h2>
                             <table class="table">
-                                <thead><tr><th>"Titel"</th><th>"Status"</th><th>"Labels"</th></tr></thead>
+                                <thead><tr><th>{t("Titel")}</th><th>{t("Status")}</th><th>{t("Labels")}</th></tr></thead>
                                 <tbody>
                                     {p.cards
                                         .iter()
@@ -328,12 +330,12 @@ pub fn ImportPage() -> impl IntoView {
                             {has_scope.then(|| view! {
                                 <label class="check">
                                     <input type="checkbox" bind:checked=with_scope />
-                                    " Übrigen Text als Scope übernehmen (ersetzt den bisherigen Scope)"
+                                    {t(" Übrigen Text als Scope übernehmen (ersetzt den bisherigen Scope)")}
                                 </label>
                             })}
                             <div class="actions">
                                 <button class="primary" on:click=move |_| { import.dispatch(()); } disabled=move || import.pending().get() || count == 0>
-                                    "Importieren"
+                                    {t("Importieren")}
                                 </button>
                             </div>
                         </div>
@@ -362,10 +364,10 @@ fn parse_columns(text: &str) -> Result<Vec<ColumnDef>, String> {
         let parts: Vec<&str> = line.split('|').map(str::trim).collect();
         let (id, name) = match parts.as_slice() {
             [id, name, ..] if !id.is_empty() && !name.is_empty() => (*id, *name),
-            _ => return Err(format!("Zeile {}: erwartet wird `id | Name` oder `id | Name | Limit`.", n + 1)),
+            _ => return Err(tf("Zeile {0}: erwartet wird `id | Name` oder `id | Name | Limit`.", &[&(n + 1)])),
         };
         let limit = match parts.get(2).filter(|l| !l.is_empty()) {
-            Some(l) => Some(l.parse::<u32>().map_err(|_| format!("Zeile {}: Das Limit muss eine Zahl sein.", n + 1))?),
+            Some(l) => Some(l.parse::<u32>().map_err(|_| tf("Zeile {0}: Das Limit muss eine Zahl sein.", &[&(n + 1)]))?),
             None => None,
         };
         columns.push(ColumnDef { id: id.to_string(), name: name.to_string(), limit });
@@ -460,30 +462,30 @@ pub fn SettingsPage() -> impl IntoView {
     };
 
     view! {
-        <Title text="Einstellungen" />
+        <Title text=t("Einstellungen") />
         <NoticeBar notice />
         <Transition fallback=|| view! { <Loading /> }>
             {move || Suspend::new(async move {
                 match settings.await {
                     Ok(_) => view! {
                         <form class="card form-grid" on:submit=submit>
-                            <label>"Name" <input type="text" bind:value=name required /></label>
+                            <label>{t("Name")} <input type="text" bind:value=name required /></label>
                             <label>
-                                "Kartenpräfix"
+                                {t("Kartenpräfix")}
                                 <input type="text" bind:value=key required pattern="[A-Z][A-Z0-9]{0,9}" />
-                                <small class="muted">"Gilt für neue Karten; bestehende IDs bleiben."</small>
+                                <small class="muted">{t("Gilt für neue Karten; bestehende IDs bleiben.")}</small>
                             </label>
-                            <label class="wide">"Beschreibung" <input type="text" bind:value=description /></label>
+                            <label class="wide">{t("Beschreibung")} <input type="text" bind:value=description /></label>
                             <label class="wide">
-                                "Spalten"
+                                {t("Spalten")}
                                 <textarea rows="7" bind:value=columns></textarea>
                                 <small class="muted">
-                                    "Eine Spalte pro Zeile: " <code>"id | Name | WIP-Limit"</code>
-                                    ". Die ID ist der Status in den Karten; Spalten mit Karten lassen sich nicht entfernen."
+                                    {t("Eine Spalte pro Zeile: ")} <code>"id | Name | WIP-Limit"</code>
+                                    {t(". Die ID ist der Status in den Karten; Spalten mit Karten lassen sich nicht entfernen.")}
                                 </small>
                             </label>
                             <label>
-                                "Erledigt-Spalte"
+                                {t("Erledigt-Spalte")}
                                 <select on:change:target=move |ev| done.set(ev.target().value()) prop:value=move || done.get()>
                                     {move || {
                                         parse_columns(&columns.get())
@@ -498,16 +500,16 @@ pub fn SettingsPage() -> impl IntoView {
                                 </select>
                             </label>
                             <label class="wide">
-                                "Code-Repos"
+                                {t("Code-Repos")}
                                 <textarea rows="3" bind:value=repos></textarea>
                                 <small class="muted">
-                                    "Ein Remote pro Zeile, optional mit Pfad des alten Plans: "
+                                    {t("Ein Remote pro Zeile, optional mit Pfad des alten Plans: ")}
                                     <code>"https://gitlab…/gruppe/repo.git | docs/PLAN.md"</code>
-                                    ". VS Code findet das Projekt darüber."
+                                    {t(". VS Code findet das Projekt darüber.")}
                                 </small>
                             </label>
                             <div class="actions wide">
-                                <button type="submit" class="primary" disabled=move || save.pending().get() || !loaded.get()>"Speichern"</button>
+                                <button type="submit" class="primary" disabled=move || save.pending().get() || !loaded.get()>{t("Speichern")}</button>
                             </div>
                         </form>
                     }

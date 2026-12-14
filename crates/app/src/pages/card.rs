@@ -1,4 +1,6 @@
 use leptos::prelude::*;
+
+use crate::i18n::{t, tf};
 use leptos_meta::Title;
 use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_params_map};
@@ -25,7 +27,7 @@ pub fn CardPage() -> impl IntoView {
 
     view! {
         <div class="crumbs">
-            <A href=move || format!("/p/{}", ctx.slug.get())>"← Board"</A>
+            <A href=move || format!("/p/{}", ctx.slug.get())>{t("← Board")}</A>
         </div>
         <NoticeBar notice />
         <Transition fallback=|| view! { <Loading /> }>
@@ -46,7 +48,7 @@ pub fn CardPage() -> impl IntoView {
                             </Show>
                             <div class="actions">
                                 <button class="link" on:click=move |_| show_history.update(|v| *v = !*v)>
-                                    {move || if show_history.get() { "Verlauf ausblenden" } else { "Verlauf anzeigen" }}
+                                    {move || if show_history.get() { t("Verlauf ausblenden") } else { t("Verlauf anzeigen") }}
                                 </button>
                             </div>
                             <Show when=move || show_history.get()>
@@ -180,31 +182,31 @@ fn CardView(
                                 .map(|c| view! { <option value=c.id.clone() selected=c.id == current_status>{c.name.clone()}</option> })
                                 .collect_view()}
                         </select>
-                        <button on:click=move |_| editing.set(true)>"Bearbeiten"</button>
+                        <button on:click=move |_| editing.set(true)>{t("Bearbeiten")}</button>
                         <button
                             class="danger"
                             disabled=move || delete.pending().get()
                             on:click=move |_| {
-                                dialog.ask("Diese Karte löschen? Sie bleibt im Git-Verlauf erhalten.", "Löschen", move || {
+                                dialog.ask(t("Diese Karte löschen? Sie bleibt im Git-Verlauf erhalten."), t("Löschen"), move || {
                                     delete.dispatch(());
                                 });
                             }
                         >
-                            "Löschen"
+                            {t("Löschen")}
                         </button>
                     </Show>
                 </div>
             </header>
             <div class="card-body" class:busy=move || toggle.pending().get() on:click=on_body_click>
                 {if d.body.trim().is_empty() {
-                    view! { <p class="muted">"Keine Beschreibung."</p> }.into_any()
+                    view! { <p class="muted">{t("Keine Beschreibung.")}</p> }.into_any()
                 } else {
                     view! { <Markdown source=d.body.clone() interactive=true /> }.into_any()
                 }}
             </div>
             <footer class="muted small">
                 <code>{d.path.clone()}</code>
-                " · Fassung "
+                {t(" · Fassung ")}
                 <code>{short(&d.version).to_string()}</code>
             </footer>
         </article>
@@ -263,9 +265,9 @@ fn CardEditor(
                 save.dispatch(());
             }
         >
-            <label class="wide">"Titel" <input type="text" bind:value=title required maxlength="200" /></label>
+            <label class="wide">{t("Titel")} <input type="text" bind:value=title required maxlength="200" /></label>
             <label>
-                "Status"
+                {t("Status")}
                 <select on:change:target=move |ev| status.set(ev.target().value())>
                     {columns
                         .iter()
@@ -273,19 +275,19 @@ fn CardEditor(
                         .collect_view()}
                 </select>
             </label>
-            <label>"Labels" <input type="text" bind:value=labels placeholder="durch Komma getrennt" /></label>
+            <label>{t("Labels")} <input type="text" bind:value=labels placeholder=t("durch Komma getrennt") /></label>
             <label class="wide">
-                "Beschreibung (Markdown)"
+                {t("Beschreibung (Markdown)")}
                 <textarea class="markdown-input" rows="22" bind:value=body></textarea>
                 <small class="muted">
-                    "Abschnitte mit " <code>"## "</code>
-                    " werden getrennt zusammengeführt, wenn jemand gleichzeitig ändert. "
-                    <code>"## Nächster Schritt"</code> " erscheint auf dem Board."
+                    {t("Abschnitte mit ")} <code>"## "</code>
+                    {t(" werden getrennt zusammengeführt, wenn jemand gleichzeitig ändert. ")}
+                    <code>"## Nächster Schritt"</code> {t(" erscheint auf dem Board.")}
                 </small>
             </label>
             <div class="actions wide">
-                <button type="submit" class="primary" disabled=move || save.pending().get()>"Speichern"</button>
-                <button type="button" on:click=move |_| editing.set(false)>"Abbrechen"</button>
+                <button type="submit" class="primary" disabled=move || save.pending().get()>{t("Speichern")}</button>
+                <button type="button" on:click=move |_| editing.set(false)>{t("Abbrechen")}</button>
             </div>
         </form>
     }
@@ -336,7 +338,7 @@ fn CardHistory(detail: CardDetail, notice: RwSignal<Option<Notice>>) -> impl Int
 
     view! {
         <section class="card">
-            <h2>"Verlauf"</h2>
+            <h2>{t("Verlauf")}</h2>
             <Transition fallback=|| view! { <Loading /> }>
                 {
                     let current_version = current_version.clone();
@@ -360,12 +362,12 @@ fn CardHistory(detail: CardDetail, notice: RwSignal<Option<Notice>>) -> impl Int
                                                                     let v2 = v.clone();
                                                                     view! {
                                                                         <button class="link" on:click=move |_| selected.set(Some(v2.clone()))>
-                                                                            {if is_current { "aktuell" } else { "anzeigen" }}
+                                                                            {if is_current { t("aktuell") } else { t("anzeigen") }}
                                                                         </button>
                                                                     }
                                                                         .into_any()
                                                                 }
-                                                                None => view! { <span class="muted">"gelöscht"</span> }.into_any(),
+                                                                None => view! { <span class="muted">{t("gelöscht")}</span> }.into_any(),
                                                             }}
                                                         </div>
                                                         <div class="muted small">
@@ -393,7 +395,7 @@ fn CardHistory(detail: CardDetail, notice: RwSignal<Option<Notice>>) -> impl Int
                             view! {
                                 <div class="card old-version">
                                     <div class="history-head">
-                                        <b>{format!("Fassung {}", short(&old.version))}</b>
+                                        <b>{tf("Fassung {0}", &[&short(&old.version)])}</b>
                                         <span>
                                             <Show when=move || editable.get()>
                                                 {
@@ -404,12 +406,12 @@ fn CardHistory(detail: CardDetail, notice: RwSignal<Option<Notice>>) -> impl Int
                                                             disabled=move || restore.pending().get()
                                                             on:click=move |_| { restore.dispatch(from.clone()); }
                                                         >
-                                                            "Diese Fassung wiederherstellen"
+                                                            {t("Diese Fassung wiederherstellen")}
                                                         </button>
                                                     }
                                                 }
                                             </Show>
-                                            <button on:click=move |_| selected.set(None)>"Schließen"</button>
+                                            <button on:click=move |_| selected.set(None)>{t("Schließen")}</button>
                                         </span>
                                     </div>
                                     <h3>{old.title.clone()} " · " <span class="muted">{old.status.clone()}</span></h3>

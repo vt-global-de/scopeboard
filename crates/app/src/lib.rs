@@ -8,6 +8,7 @@
 
 pub mod api;
 mod components;
+pub mod i18n;
 pub mod icons;
 mod pages;
 pub mod prefs;
@@ -21,6 +22,7 @@ use leptos_router::path;
 use scopeboard_core::model::UserInfo;
 
 use crate::components::{ConfirmDialog, ConfirmHost};
+use crate::i18n::{Lang, t};
 use crate::icons::{Icon, IconName};
 use crate::pages::*;
 use crate::prefs::{NAV_COOKIE, THEME_COOKIE, Theme};
@@ -32,9 +34,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub fn shell(options: LeptosOptions) -> impl IntoView {
     let theme = prefs::initial_theme().as_str();
     let nav = if prefs::initial_nav_collapsed() { "collapsed" } else { "expanded" };
+    let lang = i18n::resolve().code();
     view! {
         <!DOCTYPE html>
-        <html lang="de" data-theme=theme data-nav=nav>
+        <html lang=lang data-theme=theme data-nav=nav>
             <head>
                 <meta charset="utf-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -75,6 +78,7 @@ pub fn use_live() -> Live {
 #[component]
 pub fn App() -> impl IntoView {
     provide_meta_context();
+    provide_context(i18n::resolve());
     let live = Live(RwSignal::new(0));
     provide_context(live);
     let session = Session(Resource::new(|| (), |_| async { api::whoami().await.ok().flatten() }));
@@ -147,7 +151,7 @@ fn Layout() -> impl IntoView {
 
     view! {
         <div class="app" class:nav-open=move || open.get()>
-            <aside class="sidebar" aria-label="Navigation">
+            <aside class="sidebar" aria-label=t("Navigation")>
                 <div class="sidebar-head">
                     <A href="/" attr:class="brand">
                         <span class="brand-mark" aria-hidden="true">
@@ -155,21 +159,24 @@ fn Layout() -> impl IntoView {
                         </span>
                         <span class="brand-name">"Scopeboard"</span>
                     </A>
-                    <button class="icon-button collapse" title="Seitenleiste ein- oder ausklappen" on:click=toggle_collapsed>
-                        <Icon name=IconName::Collapse label="Seitenleiste ein- oder ausklappen" />
+                    <button class="icon-button collapse" title=t("Seitenleiste ein- oder ausklappen") on:click=toggle_collapsed>
+                        <Icon name=IconName::Collapse label=t("Seitenleiste ein- oder ausklappen") />
                     </button>
-                    <button class="icon-button close-nav" title="Menü schließen" on:click=move |_| open.set(false)>
-                        <Icon name=IconName::Close label="Menü schließen" />
+                    <button class="icon-button close-nav" title=t("Menü schließen") on:click=move |_| open.set(false)>
+                        <Icon name=IconName::Close label=t("Menü schließen") />
                     </button>
                 </div>
                 <nav class="sidebar-nav">
-                    <NavLink href="/" icon=IconName::Projects label="Projekte" exact=true />
+                    <NavLink href="/" icon=IconName::Projects label=t("Projekte") exact=true />
                     <SidebarProjects />
-                    <NavLink href="/entwuerfe" icon=IconName::Drafts label="Entwürfe" />
+                    <NavLink href="/entwuerfe" icon=IconName::Drafts label=t("Entwürfe") />
                     <AdminLinks />
                 </nav>
                 <div class="sidebar-foot">
-                    <ThemeSwitch />
+                    <div class="switches">
+                        <ThemeSwitch />
+                        <LangSwitch />
+                    </div>
                     <SidebarAccount />
                     <div class="version" title=format!("Scopeboard {VERSION}")>{format!("v{VERSION}")}</div>
                 </div>
@@ -177,8 +184,8 @@ fn Layout() -> impl IntoView {
             <div class="scrim" on:click=move |_| open.set(false)></div>
             <div class="content">
                 <header class="mobile-bar">
-                    <button class="icon-button" title="Menü öffnen" on:click=move |_| open.set(true)>
-                        <Icon name=IconName::Menu label="Menü öffnen" />
+                    <button class="icon-button" title=t("Menü öffnen") on:click=move |_| open.set(true)>
+                        <Icon name=IconName::Menu label=t("Menü öffnen") />
                     </button>
                     <A href="/" attr:class="brand">
                         <span class="brand-mark" aria-hidden="true">
@@ -281,8 +288,8 @@ fn AdminLinks() -> impl IntoView {
                     .filter(|user| user.role.is_admin())
                     .map(|_| {
                         view! {
-                            <div class="nav-section">"Administration"</div>
-                            <NavLink href="/admin/konten" icon=IconName::Users label="Konten" admin=true />
+                            <div class="nav-section">{t("Administration")}</div>
+                            <NavLink href="/admin/konten" icon=IconName::Users label=t("Konten") admin=true />
                         }
                     })
             }}
@@ -295,7 +302,7 @@ fn AdminLinks() -> impl IntoView {
 fn ThemeSwitch() -> impl IntoView {
     let theme = RwSignal::new(prefs::initial_theme());
     view! {
-        <div class="theme-switch" role="radiogroup" aria-label="Farbschema">
+        <div class="theme-switch" role="radiogroup" aria-label=t("Farbschema")>
             {Theme::ALL
                 .into_iter()
                 .map(|option| {
@@ -324,6 +331,47 @@ fn ThemeSwitch() -> impl IntoView {
     }
 }
 
+/// German or English. Stores the choice (cookie and account) and reloads,
+/// so that every text, including server messages, follows.
+#[component]
+pub(crate) fn LangSwitch() -> impl IntoView {
+    let current = i18n::lang();
+    let switch = Action::new(move |lang: &Lang| {
+        let code = lang.code().to_string();
+        async move {
+            prefs::store(i18n::LANG_COOKIE, "lang", &code);
+            // Signed-in accounts remember the language; failures do not block.
+            let _ = api::set_language(Some(code)).await;
+            #[cfg(feature = "hydrate")]
+            let _ = window().location().reload();
+        }
+    });
+    view! {
+        <div class="lang-switch" role="radiogroup" aria-label=t("Sprache")>
+            {Lang::ALL
+                .into_iter()
+                .map(|option| {
+                    view! {
+                        <button
+                            role="radio"
+                            title=option.native_name()
+                            aria-checked=if current == option { "true" } else { "false" }
+                            class:active=current == option
+                            on:click=move |_| {
+                                if option != current {
+                                    switch.dispatch(option);
+                                }
+                            }
+                        >
+                            {option.code().to_uppercase()}
+                        </button>
+                    }
+                })
+                .collect_view()}
+        </div>
+    }
+}
+
 #[component]
 fn SidebarAccount() -> impl IntoView {
     let session = expect_context::<Session>();
@@ -338,16 +386,16 @@ fn SidebarAccount() -> impl IntoView {
                         let initials = util::initials(&user.display_name);
                         view! {
                             <div class="account">
-                                <a href="/konto" class="account-link" title="Konto">
+                                <a href="/konto" class="account-link" title=t("Konto")>
                                     <span class="avatar" aria-hidden="true">{initials}</span>
                                     <span class="account-text nav-label">
                                         <span class="account-name">{user.display_name.clone()}</span>
-                                        <span class="account-role">{user.role.label()}</span>
+                                        <span class="account-role">{util::role_label(user.role)}</span>
                                     </span>
                                 </a>
                                 <form method="post" action="/abmelden">
-                                    <button type="submit" class="icon-button" title="Abmelden">
-                                        <Icon name=IconName::Logout label="Abmelden" />
+                                    <button type="submit" class="icon-button" title=t("Abmelden")>
+                                        <Icon name=IconName::Logout label=t("Abmelden") />
                                     </button>
                                 </form>
                             </div>
@@ -368,9 +416,9 @@ fn NotFound() -> impl IntoView {
     }
     view! {
         <main class="page narrow">
-            <Title text="Nicht gefunden" />
-            <h1>"Nicht gefunden"</h1>
-            <p>"Diese Seite gibt es nicht. " <a href="/">"Zur Übersicht"</a></p>
+            <Title text=t("Nicht gefunden") />
+            <h1>{t("Nicht gefunden")}</h1>
+            <p>{t("Diese Seite gibt es nicht.")} " " <a href="/">{t("Zur Übersicht")}</a></p>
         </main>
     }
 }

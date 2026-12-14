@@ -344,3 +344,47 @@ async fn first_run_setup() {
     let res = send(&router, Request::get("/anmelden").body(Body::empty()).unwrap()).await;
     assert_eq!(res.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn interface_language() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some((service, router)) = setup(dir.path()).await else { return };
+
+    // API errors follow Accept-Language; the default stays German.
+    let res = send(&router, Request::get("/api/v1/projects").body(Body::empty()).unwrap()).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(body_json(res).await["error"], "Nicht angemeldet.");
+    let req = Request::get("/api/v1/projects").header(header::ACCEPT_LANGUAGE, "en-US,en;q=0.9").body(Body::empty()).unwrap();
+    let res = send(&router, req).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(body_json(res).await["error"], "Not signed in.");
+
+    let admin = service.db().user_by_name("admin".into()).await.unwrap().unwrap().info;
+    let token = service.create_api_token(&admin, "test").await.unwrap();
+    let mut req = api("GET", "/api/v1/projects/gibt-es-nicht", &token, None);
+    req.headers_mut().insert(header::ACCEPT_LANGUAGE, "en".parse().unwrap());
+    let res = send(&router, req).await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert_eq!(body_json(res).await["error"], "The project `gibt-es-nicht` does not exist.");
+
+    // The login page follows the browser language, the cookie overrides it.
+    let res = send(&router, Request::get("/anmelden").header(header::ACCEPT_LANGUAGE, "en").body(Body::empty()).unwrap()).await;
+    let html = body_text(res).await;
+    assert!(html.contains("Username") && html.contains(r#"lang="en""#), "{html}");
+    let req = Request::get("/anmelden")
+        .header(header::ACCEPT_LANGUAGE, "en")
+        .header(header::COOKIE, "scopeboard_lang=de")
+        .body(Body::empty())
+        .unwrap();
+    let html = body_text(send(&router, req).await).await;
+    assert!(html.contains("Benutzername") && html.contains(r#"lang="de""#), "{html}");
+
+    // The choice is stored per account and applies without a cookie.
+    service.set_language(&admin, Some("en")).await.unwrap();
+    let res = send(&router, form_login("admin", ADMIN_PASSWORD, Some(ORIGIN))).await;
+    let session = res.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+    let res = send(&router, Request::get("/").header(header::COOKIE, &session).body(Body::empty()).unwrap()).await;
+    let html = body_text(res).await;
+    assert!(html.contains("No projects yet."), "{html}");
+    assert!(service.set_language(&admin, Some("fr")).await.is_err());
+}

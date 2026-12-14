@@ -1,4 +1,6 @@
 use leptos::prelude::*;
+
+use crate::i18n::t;
 use leptos_meta::Title;
 use leptos_router::components::A;
 use scopeboard_core::model::{ConflictResolution, DraftStatus, DraftSummary, FieldConflict, MergeSide};
@@ -16,19 +18,19 @@ pub fn DraftsPage() -> impl IntoView {
     let drafts = Resource::new(move || live.get(), |_| list_drafts(None));
     let notice = RwSignal::new(None::<Notice>);
     view! {
-        <Title text="Entwürfe" />
+        <Title text=t("Entwürfe") />
         <div class="page-head">
-            <h1>"Entwürfe"</h1>
+            <h1>{t("Entwürfe")}</h1>
         </div>
         <p class="muted">
-            "Änderungen, die noch nicht im gemeinsamen Stand sind. Nicht erreichbare Remotes werden automatisch erneut versucht; "
-            "Konflikte brauchen eine Entscheidung pro Feld."
+            {t("Änderungen, die noch nicht im gemeinsamen Stand sind. Nicht erreichbare Remotes werden automatisch erneut versucht; ")}
+            {t("Konflikte brauchen eine Entscheidung pro Feld.")}
         </p>
         <NoticeBar notice />
         <Transition fallback=|| view! { <Loading /> }>
             {move || Suspend::new(async move {
                 match drafts.await {
-                    Ok(list) if list.is_empty() => view! { <p class="empty">"Keine offenen Entwürfe."</p> }.into_any(),
+                    Ok(list) if list.is_empty() => view! { <p class="empty">{t("Keine offenen Entwürfe.")}</p> }.into_any(),
                     Ok(list) => list.into_iter().map(|d| view! { <DraftItem draft=d notice /> }).collect_view().into_any(),
                     Err(e) => view! { <ErrorBox error=e /> }.into_any(),
                 }
@@ -68,7 +70,7 @@ fn DraftItem(draft: DraftSummary, notice: RwSignal<Option<Notice>>) -> impl Into
         result
     });
     Effect::new(move |_| match discard.value().get() {
-        Some(Ok(())) => notice.set(Some(Notice::Ok("Entwurf verworfen.".into()))),
+        Some(Ok(())) => notice.set(Some(Notice::Ok(t("Entwurf verworfen.").into()))),
         Some(Err(e)) => notice.set(Some(Notice::Error(error_text(&e)))),
         None => {}
     });
@@ -109,18 +111,18 @@ fn DraftItem(draft: DraftSummary, notice: RwSignal<Option<Notice>>) -> impl Into
             <Show when=move || editable.get()>
                 <div class="actions">
                     <button class="primary" disabled=move || retry.pending().get() on:click=move |_| { retry.dispatch(()); }>
-                        {if conflict { "Mit dieser Auswahl speichern" } else { "Jetzt erneut versuchen" }}
+                        {if conflict { t("Mit dieser Auswahl speichern") } else { t("Jetzt erneut versuchen") }}
                     </button>
                     <button
                         class="danger"
                         disabled=move || discard.pending().get()
                         on:click=move |_| {
-                            dialog.ask("Diesen Entwurf verwerfen? Die Änderung geht verloren.", "Verwerfen", move || {
+                            dialog.ask(t("Diesen Entwurf verwerfen? Die Änderung geht verloren."), t("Verwerfen"), move || {
                                 discard.dispatch(());
                             });
                         }
                     >
-                        "Verwerfen"
+                        {t("Verwerfen")}
                     </button>
                 </div>
             </Show>
@@ -130,18 +132,18 @@ fn DraftItem(draft: DraftSummary, notice: RwSignal<Option<Notice>>) -> impl Into
 
 #[component]
 fn ConflictField(conflict: FieldConflict, side: RwSignal<MergeSide>, name: String) -> impl IntoView {
-    let show = |v: &Option<String>| v.clone().unwrap_or_else(|| "(entfernt)".into());
+    let show = |v: &Option<String>| v.clone().unwrap_or_else(|| t("(entfernt)").into());
     view! {
         <fieldset class="conflict">
             <legend>{conflict.label.clone()}</legend>
             <label class="choice" class:chosen=move || side.get() == MergeSide::Ours>
                 <input type="radio" name=name.clone() checked=true on:change=move |_| side.set(MergeSide::Ours) />
-                <span>"Meine Fassung"</span>
+                <span>{t("Meine Fassung")}</span>
                 <pre>{show(&conflict.ours)}</pre>
             </label>
             <label class="choice" class:chosen=move || side.get() == MergeSide::Theirs>
                 <input type="radio" name=name on:change=move |_| side.set(MergeSide::Theirs) />
-                <span>"Aktueller Stand"</span>
+                <span>{t("Aktueller Stand")}</span>
                 <pre>{show(&conflict.theirs)}</pre>
             </label>
         </fieldset>

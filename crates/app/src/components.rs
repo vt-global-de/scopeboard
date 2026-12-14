@@ -2,13 +2,15 @@
 
 use leptos::prelude::*;
 
+use crate::i18n::t;
+
 use crate::api::error_text;
 use crate::icons::{Icon, IconName};
 use crate::util::Notice;
 
 #[component]
 pub fn Loading() -> impl IntoView {
-    view! { <p class="muted loading">"Lädt …"</p> }
+    view! { <p class="muted loading">{t("Lädt …")}</p> }
 }
 
 #[component]
@@ -40,8 +42,8 @@ pub fn NoticeBar(notice: RwSignal<Option<Notice>>) -> impl IntoView {
             view! {
                 <div class=format!("toast {}", n.class()) role=role>
                     <span class="toast-text">{n.text().to_string()}</span>
-                    <button class="icon-button toast-close" title="Schließen" on:click=move |_| notice.set(None)>
-                        <Icon name=IconName::Close label="Schließen" />
+                    <button class="icon-button toast-close" title=t("Schließen") on:click=move |_| notice.set(None)>
+                        <Icon name=IconName::Close label=t("Schließen") />
                     </button>
                 </div>
             }
@@ -119,7 +121,7 @@ pub fn ConfirmHost(dialog: ConfirmDialog) -> impl IntoView {
                 >
                     <p id="dialog-message">{move || dialog.0.with(|q| q.as_ref().map(|q| q.message.clone()))}</p>
                     <div class="dialog-actions">
-                        <button on:click=move |_| close()>"Abbrechen"</button>
+                        <button on:click=move |_| close()>{t("Abbrechen")}</button>
                         <button
                             class="danger-solid"
                             node_ref=confirm_button

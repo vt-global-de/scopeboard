@@ -16,6 +16,7 @@ use futures::Stream;
 use leptos::prelude::*;
 use leptos_axum::{LeptosRoutes, generate_route_list};
 use scopeboard_app::api::ssr::RequestAuth;
+use scopeboard_app::i18n::{LANG_COOKIE, Lang, translate_message};
 use scopeboard_app::{App, shell};
 use scopeboard_core::model::{ChangeSource, UserInfo};
 use scopeboard_store::auth::{API_TOKEN_PREFIX, SESSION_COOKIE, secrets_equal};
@@ -105,6 +106,7 @@ pub fn router(service: Arc<Scopeboard>, leptos_options: LeptosOptions) -> Router
         })
         .fallback(leptos_axum::file_and_error_handler_with_context::<AppState, _>(context, shell))
         .layer(middleware::from_fn_with_state(state.clone(), authenticate))
+        .layer(middleware::from_fn(localize_errors))
         .layer(CompressionLayer::new())
         .layer(SetResponseHeaderLayer::if_not_present(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
         .layer(SetResponseHeaderLayer::if_not_present(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")))
@@ -238,6 +240,43 @@ fn is_unsafe(method: &Method) -> bool {
 
 pub fn json_error(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(serde_json::json!({ "error": message.into() }))).into_response()
+}
+
+/// Language of an API client: the language cookie of the web interface,
+/// otherwise `Accept-Language`, otherwise German.
+fn request_lang(headers: &HeaderMap) -> Lang {
+    cookie_value(headers, LANG_COOKIE)
+        .and_then(Lang::parse)
+        .or_else(|| headers.get(header::ACCEPT_LANGUAGE).and_then(|v| v.to_str().ok()).and_then(Lang::from_accept_language))
+        .unwrap_or(Lang::De)
+}
+
+/// Translates the `error` field of JSON error responses into the client's
+/// language. Messages are written in German; other responses pass through.
+async fn localize_errors(req: Request, next: Next) -> Response {
+    let lang = request_lang(req.headers());
+    let response = next.run(req).await;
+    let is_json = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("application/json"));
+    if lang == Lang::De || !is_json || !(response.status().is_client_error() || response.status().is_server_error()) {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 64 * 1024).await else {
+        return parts.status.into_response();
+    };
+    let mut value: serde_json::Value = match serde_json::from_slice(&bytes) {
+        Ok(value) => value,
+        Err(_) => return Response::from_parts(parts, axum::body::Body::from(bytes)),
+    };
+    if let Some(message) = value.get("error").and_then(|m| m.as_str()) {
+        value["error"] = serde_json::Value::String(translate_message(lang, message));
+    }
+    parts.headers.remove(header::CONTENT_LENGTH);
+    Response::from_parts(parts, axum::body::Body::from(value.to_string()))
 }
 
 /// Percent-encodes a query parameter value.

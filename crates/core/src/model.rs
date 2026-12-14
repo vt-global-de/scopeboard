@@ -101,6 +101,9 @@ pub struct UserInfo {
     pub display_name: String,
     pub email: String,
     pub role: Role,
+    /// Preferred interface language (`de`, `en`); `None` follows the browser.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

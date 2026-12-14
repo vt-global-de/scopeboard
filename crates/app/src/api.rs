@@ -15,7 +15,7 @@ use scopeboard_core::model::{
 pub fn error_text(err: &ServerFnError) -> String {
     match err {
         ServerFnError::ServerError(msg) => msg.clone(),
-        ServerFnError::Request(_) => "Der Server ist nicht erreichbar.".into(),
+        ServerFnError::Request(_) => crate::i18n::t("Der Server ist nicht erreichbar.").into(),
         other => other.to_string(),
     }
 }
@@ -41,7 +41,7 @@ pub mod ssr {
     }
 
     pub fn service() -> Result<Arc<Scopeboard>, ServerFnError> {
-        use_context::<Arc<Scopeboard>>().ok_or_else(|| ServerFnError::new("Der Dienst ist nicht verfügbar."))
+        use_context::<Arc<Scopeboard>>().ok_or_else(|| ServerFnError::new(crate::i18n::t("Der Dienst ist nicht verfügbar.")))
     }
 
     pub fn request_auth() -> RequestAuth {
@@ -75,7 +75,8 @@ pub mod ssr {
         if let Some(response) = use_context::<leptos_axum::ResponseOptions>() {
             response.set_status(status);
         }
-        ServerFnError::new(err.to_string())
+        // Messages of the service are German; translate them for the caller.
+        ServerFnError::new(crate::i18n::translate_message(crate::i18n::resolve(), &err.to_string()))
     }
 }
 
@@ -94,6 +95,14 @@ pub async fn change_password(current: String, new_password: String) -> Result<()
     let user = current_user()?;
     let auth = request_auth();
     service()?.change_own_password(&user, &current, &new_password, auth.session_token.as_deref()).await.map_err(fail)
+}
+
+/// Stores the interface language of the signed-in account; anonymous callers
+/// keep it in the cookie only.
+#[server(input = Json)]
+pub async fn set_language(language: Option<String>) -> Result<(), ServerFnError> {
+    let Some(user) = request_auth().user else { return Ok(()) };
+    service()?.set_language(&user, language.as_deref()).await.map_err(fail)
 }
 
 #[server]

@@ -4,6 +4,8 @@
 
 use leptos::prelude::*;
 
+use crate::i18n::t;
+
 pub const THEME_COOKIE: &str = "scopeboard_theme";
 pub const NAV_COOKIE: &str = "scopeboard_nav";
 
@@ -35,9 +37,9 @@ impl Theme {
 
     pub fn label(self) -> &'static str {
         match self {
-            Theme::Light => "Hell",
-            Theme::Dark => "Dunkel",
-            Theme::System => "System",
+            Theme::Light => t("Hell"),
+            Theme::Dark => t("Dunkel"),
+            Theme::System => t("System"),
         }
     }
 }

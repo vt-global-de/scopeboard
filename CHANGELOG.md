@@ -4,6 +4,20 @@ Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
 
 ## Unreleased
 
+### Neu
+
+- Oberfläche auf Deutsch und Englisch. Der Umschalter sitzt in der Seitenleiste und auf
+  der Anmeldeseite. Die Wahl wird pro Konto gespeichert; ohne Wahl gilt die Sprache des
+  Browsers (`Accept-Language`). Datumsangaben folgen der Sprache.
+- Fehlermeldungen des Servers erscheinen in der gewählten Sprache, auch in der REST-API
+  (`Accept-Language: en`). Das Planungs-Repo bleibt davon unberührt.
+- Tests stellen sicher, dass jeder Oberflächentext und jede Server-Meldung übersetzt ist.
+
+### Geändert
+
+- Das App-Icon nutzt die grüne Akzentfarbe statt Blau und passt sich dem dunklen
+  Browser-Design an.
+
 ### Betrieb
 
 - Pipeline beschleunigt: Test und Image-Build laufen parallel, der Server wird ohne LTO

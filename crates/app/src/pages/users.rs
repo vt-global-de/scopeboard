@@ -1,4 +1,6 @@
 use leptos::prelude::*;
+
+use crate::i18n::{t, tf};
 use leptos_meta::Title;
 use scopeboard_core::model::{AccountSummary, Role};
 
@@ -17,11 +19,11 @@ pub fn UsersPage() -> impl IntoView {
 
     view! {
         <div class="admin-area">
-            <Title text="Konten" />
+            <Title text=t("Konten") />
             <div class="page-head">
                 <div>
-                    <span class="eyebrow">"Administration"</span>
-                    <h1>"Konten"</h1>
+                    <span class="eyebrow">{t("Administration")}</span>
+                    <h1>{t("Konten")}</h1>
                 </div>
             </div>
             <NoticeBar notice />
@@ -32,7 +34,7 @@ pub fn UsersPage() -> impl IntoView {
                         Ok(list) => view! {
                             <table class="table users">
                                 <thead>
-                                    <tr><th>"Konto"</th><th>"Anzeigename"</th><th>"E-Mail"</th><th>"Rolle"</th><th>"Gesperrt"</th><th>"Letzte Anmeldung"</th><th></th></tr>
+                                    <tr><th>{t("Konto")}</th><th>{t("Anzeigename")}</th><th>{t("E-Mail")}</th><th>{t("Rolle")}</th><th>{t("Gesperrt")}</th><th>{t("Letzte Anmeldung")}</th><th></th></tr>
                                 </thead>
                                 <tbody>
                                     {list.into_iter().map(|u| view! { <UserRow user=u notice on_change=reload /> }).collect_view()}
@@ -57,7 +59,7 @@ fn role_select(role: RwSignal<Role>) -> impl IntoView {
         }>
             {ROLES
                 .iter()
-                .map(|r| view! { <option value=r.as_str() selected=move || role.get() == *r>{r.label()}</option> })
+                .map(|r| view! { <option value=r.as_str() selected=move || role.get() == *r>{crate::util::role_label(*r)}</option> })
                 .collect_view()}
         </select>
     }
@@ -82,7 +84,7 @@ fn NewUserForm(notice: RwSignal<Option<Notice>>, on_created: impl Fn() + Copy + 
     });
     Effect::new(move |_| match create.value().get() {
         Some(Ok(_)) => {
-            notice.set(Some(Notice::Ok(format!("Konto `{}` angelegt.", username.get_untracked()))));
+            notice.set(Some(Notice::Ok(tf("Konto `{0}` angelegt.", &[&username.get_untracked()]))));
             username.set(String::new());
             display_name.set(String::new());
             email.set(String::new());
@@ -100,14 +102,14 @@ fn NewUserForm(notice: RwSignal<Option<Notice>>, on_created: impl Fn() + Copy + 
                 create.dispatch(());
             }
         >
-            <h2 class="wide">"Neues Konto"</h2>
-            <label>"Benutzername" <input type="text" bind:value=username required autocomplete="off" /></label>
-            <label>"Anzeigename" <input type="text" bind:value=display_name /></label>
-            <label>"E-Mail (für Commits)" <input type="email" bind:value=email /></label>
-            <label>"Rolle" {role_select(role)}</label>
-            <label>"Startpasswort" <input type="password" bind:value=password required minlength="10" autocomplete="new-password" /></label>
+            <h2 class="wide">{t("Neues Konto")}</h2>
+            <label>{t("Benutzername")} <input type="text" bind:value=username required autocomplete="off" /></label>
+            <label>{t("Anzeigename")} <input type="text" bind:value=display_name /></label>
+            <label>{t("E-Mail (für Commits)")} <input type="email" bind:value=email /></label>
+            <label>{t("Rolle")} {role_select(role)}</label>
+            <label>{t("Startpasswort")} <input type="password" bind:value=password required minlength="10" autocomplete="new-password" /></label>
             <div class="actions wide">
-                <button type="submit" class="primary" disabled=move || create.pending().get()>"Anlegen"</button>
+                <button type="submit" class="primary" disabled=move || create.pending().get()>{t("Anlegen")}</button>
             </div>
         </form>
     }
@@ -132,7 +134,7 @@ fn UserRow(
     });
     Effect::new(move |_| match save.value().get() {
         Some(Ok(())) => {
-            notice.set(Some(Notice::Ok(format!("Konto `{}` gespeichert.", username.get_value()))));
+            notice.set(Some(Notice::Ok(tf("Konto `{0}` gespeichert.", &[&username.get_value()]))));
             on_change();
         }
         Some(Err(e)) => notice.set(Some(Notice::Error(error_text(&e)))),
@@ -150,7 +152,7 @@ fn UserRow(
             new_password.set(String::new());
             repeat_password.set(String::new());
             resetting.set(false);
-            notice.set(Some(Notice::Ok(format!("Passwort von `{}` gesetzt, Sitzungen beendet.", username.get_value()))))
+            notice.set(Some(Notice::Ok(tf("Passwort von `{0}` gesetzt, Sitzungen beendet.", &[&username.get_value()]))))
         }
         Some(Err(e)) => notice.set(Some(Notice::Error(error_text(&e)))),
         None => {}
@@ -159,7 +161,7 @@ fn UserRow(
     let delete = Action::new(move |_: &()| async move { delete_user(id).await });
     Effect::new(move |_| match delete.value().get() {
         Some(Ok(())) => {
-            notice.set(Some(Notice::Ok(format!("Konto `{}` gelöscht.", username.get_value()))));
+            notice.set(Some(Notice::Ok(tf("Konto `{0}` gelöscht.", &[&username.get_value()]))));
             on_change();
         }
         Some(Err(e)) => notice.set(Some(Notice::Error(error_text(&e)))),
@@ -175,17 +177,17 @@ fn UserRow(
             <td><input type="checkbox" bind:checked=disabled /></td>
             <td class="small">{user.last_login_at.map(format_time).unwrap_or_else(|| "nie".into())}</td>
             <td class="row-actions">
-                <button class="small" disabled=move || save.pending().get() on:click=move |_| { save.dispatch(()); }>"Speichern"</button>
-                <button class="small" on:click=move |_| resetting.update(|open| *open = !*open)>"Passwort setzen"</button>
+                <button class="small" disabled=move || save.pending().get() on:click=move |_| { save.dispatch(()); }>{t("Speichern")}</button>
+                <button class="small" on:click=move |_| resetting.update(|open| *open = !*open)>{t("Passwort setzen")}</button>
                 <button
                     class="small danger"
                     on:click=move |_| {
-                        dialog.ask(format!("Konto `{}` löschen?", username.get_value()), "Löschen", move || {
+                        dialog.ask(tf("Konto `{0}` löschen?", &[&username.get_value()]), t("Löschen"), move || {
                             delete.dispatch(());
                         });
                     }
                 >
-                    "Löschen"
+                    {t("Löschen")}
                 </button>
             </td>
         </tr>
@@ -205,14 +207,14 @@ fn UserRow(
                         }
                     >
                         <label>
-                            "Neues Passwort für " <b>{username.get_value()}</b>
+                            {t("Neues Passwort für ")} <b>{username.get_value()}</b>
                             <input type="password" autocomplete="new-password" minlength="10" required bind:value=new_password />
                         </label>
                         <label>
-                            "Wiederholen"
+                            {t("Wiederholen")}
                             <input type="password" autocomplete="new-password" minlength="10" required bind:value=repeat_password />
                         </label>
-                        <button type="submit" class="small primary" disabled=move || reset.pending().get()>"Setzen"</button>
+                        <button type="submit" class="small primary" disabled=move || reset.pending().get()>{t("Setzen")}</button>
                         <button
                             type="button"
                             class="small"
@@ -222,7 +224,7 @@ fn UserRow(
                                 resetting.set(false);
                             }
                         >
-                            "Abbrechen"
+                            {t("Abbrechen")}
                         </button>
                     </form>
                 </td>
@@ -234,9 +236,9 @@ fn UserRow(
 /// Client-side pre-check; the server enforces the same minimum length.
 fn check_new_password(password: &str, repeat: &str) -> Result<(), &'static str> {
     if password.chars().count() < 10 {
-        Err("Das Passwort braucht mindestens 10 Zeichen.")
+        Err(t("Das Passwort braucht mindestens 10 Zeichen."))
     } else if password != repeat {
-        Err("Die Passwörter stimmen nicht überein.")
+        Err(t("Die Passwörter stimmen nicht überein."))
     } else {
         Ok(())
     }

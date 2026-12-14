@@ -83,6 +83,8 @@ const MIGRATIONS: &[&str] = &[
     );
     CREATE INDEX drafts_project_idx ON drafts (project);
     CREATE INDEX drafts_status_idx ON drafts (status);",
+    // 2: preferred interface language per account
+    "ALTER TABLE users ADD COLUMN language TEXT CHECK (language IN ('de', 'en'));",
 ];
 
 /// Arbitrary but fixed key for the migration advisory lock.
@@ -131,7 +133,7 @@ fn status_text(status: DraftStatus) -> &'static str {
     }
 }
 
-const USER_COLUMNS: &str = "id, username, display_name, email, role, password_hash, disabled";
+const USER_COLUMNS: &str = "id, username, display_name, email, role, language, password_hash, disabled";
 
 fn stored_user(row: &Row) -> StoredUser {
     StoredUser {
@@ -141,6 +143,7 @@ fn stored_user(row: &Row) -> StoredUser {
             display_name: row.get("display_name"),
             email: row.get("email"),
             role: role_of(row.get("role")),
+            language: row.get("language"),
         },
         password_hash: row.get("password_hash"),
         disabled: row.get("disabled"),
@@ -154,6 +157,7 @@ fn user_info(row: &Row) -> UserInfo {
         display_name: row.get("display_name"),
         email: row.get("email"),
         role: role_of(row.get("role")),
+        language: row.get("language"),
     }
 }
 
@@ -325,6 +329,11 @@ impl Db {
         Ok(())
     }
 
+    pub async fn set_language(&self, id: i64, language: Option<String>) -> Result<(), DbError> {
+        self.client().await?.execute("UPDATE users SET language = $2 WHERE id = $1", &[&id, &language]).await?;
+        Ok(())
+    }
+
     pub async fn delete_user(&self, id: i64) -> Result<(), DbError> {
         self.client().await?.execute("DELETE FROM users WHERE id = $1", &[&id]).await?;
         Ok(())
@@ -356,7 +365,7 @@ impl Db {
             .query_opt(
                 "UPDATE sessions s SET last_seen_at = now() FROM users u
                  WHERE s.token_hash = $1 AND u.id = s.user_id AND s.expires_at > now() AND NOT u.disabled
-                 RETURNING u.id, u.username, u.display_name, u.email, u.role",
+                 RETURNING u.id, u.username, u.display_name, u.email, u.role, u.language",
                 &[&token_hash],
             )
             .await?;
@@ -397,7 +406,7 @@ impl Db {
             .query_opt(
                 "UPDATE api_tokens t SET last_used_at = now() FROM users u
                  WHERE t.token_hash = $1 AND u.id = t.user_id AND NOT u.disabled
-                 RETURNING u.id, u.username, u.display_name, u.email, u.role",
+                 RETURNING u.id, u.username, u.display_name, u.email, u.role, u.language",
                 &[&token_hash],
             )
             .await?;

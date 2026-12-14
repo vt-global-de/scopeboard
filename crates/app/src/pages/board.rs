@@ -1,4 +1,6 @@
 use leptos::prelude::*;
+
+use crate::i18n::t;
 use leptos_meta::Title;
 use leptos_router::components::A;
 use scopeboard_core::model::{BoardView, CardSummary, ColumnDef, WriteOutcome};
@@ -64,7 +66,7 @@ fn Board(
     let orphans: Vec<CardSummary> =
         board.cards.iter().filter(|c| !board.columns.iter().any(|col| col.id == c.status)).cloned().collect();
     if !orphans.is_empty() {
-        columns.push(ColumnDef { id: String::new(), name: "Unbekannter Status".into(), limit: None });
+        columns.push(ColumnDef { id: String::new(), name: t("Unbekannter Status").into(), limit: None });
     }
     let title = board.name.clone();
     let problems = board.problems.clone();
@@ -73,7 +75,7 @@ fn Board(
         {(!problems.is_empty()).then(|| {
             view! {
                 <div class="notice warn">
-                    "Diese Dateien konnten nicht gelesen werden und fehlen im Board: "
+                    {t("Diese Dateien konnten nicht gelesen werden und fehlen im Board: ")}
                     {problems.join(", ")}
                 </div>
             }
@@ -257,7 +259,7 @@ fn QuickAdd(slug: String, status: String, notice: RwSignal<Option<Notice>>) -> i
         <Show when=move || editable.get()>
             <Show
                 when=move || open.get()
-                fallback=move || view! { <button class="add-card" on:click=move |_| open.set(true)>"+ Karte"</button> }
+                fallback=move || view! { <button class="add-card" on:click=move |_| open.set(true)>{t("+ Karte")}</button> }
             >
                 <form
                     class="quick-add"
@@ -269,10 +271,10 @@ fn QuickAdd(slug: String, status: String, notice: RwSignal<Option<Notice>>) -> i
                         }
                     }
                 >
-                    <input type="text" placeholder="Titel der Karte" bind:value=title maxlength="200" autofocus />
+                    <input type="text" placeholder=t("Titel der Karte") bind:value=title maxlength="200" autofocus />
                     <div class="actions">
-                        <button type="submit" class="primary" disabled=move || add.pending().get()>"Anlegen"</button>
-                        <button type="button" on:click=move |_| open.set(false)>"Schließen"</button>
+                        <button type="submit" class="primary" disabled=move || add.pending().get()>{t("Anlegen")}</button>
+                        <button type="button" on:click=move |_| open.set(false)>{t("Schließen")}</button>
                     </div>
                 </form>
             </Show>
