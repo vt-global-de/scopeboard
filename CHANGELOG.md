@@ -2,7 +2,7 @@
 
 Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
 
-## Unreleased
+## 0.2.0 - 2026-12-14
 
 ### Gestaltung
 

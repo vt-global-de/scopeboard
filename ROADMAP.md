@@ -23,7 +23,7 @@ CHANGELOG eines Releases steht.
 - Git-Betriebsarten `local` und `remote`, Live-Aktualisierung, REST-API mit API-Tokens.
 - PostgreSQL, Ersteinrichtung im Browser, Container-Image und GitLab-CI.
 
-## 0.2 — Gestaltung und Navigation
+## 0.2 — Gestaltung und Navigation · Veröffentlicht
 
 Ziel: eine ruhige, moderne Arbeitsumgebung.
 
