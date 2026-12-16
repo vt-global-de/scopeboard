@@ -43,6 +43,10 @@ Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
 
 ### Betrieb
 
+- Das Runtime-Image spielt Debian-Sicherheitsupdates bei jedem Build des Tages neu ein:
+  Der Image-Build holt die Basis-Images frisch (`--pull`) und umgeht den Layer-Cache für
+  `apt-get upgrade` mit einem täglichen Build-Argument. Vorher lieferte der dauerhafte
+  Build-Cache veraltete Pakete aus (Trivy: CVE-2026-150246 in `passwd`/`login.defs`).
 - Datenbank-Migration 3: Sitzungen erhalten ID, Client-Adresse und Browser; neue
   Tabellen `access_log` und `settings`. Bestehende Sitzungen bleiben gültig.
 

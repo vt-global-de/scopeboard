@@ -32,8 +32,14 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,id=scopeboard-cargo-regi
 
 FROM debian:${DEBIAN_RELEASE}-slim AS runtime
 
+# Changes daily in CI, so the upgrade below is not served from the layer cache
+# and the image always carries the current Debian security fixes. The build
+# stage above keeps its cache.
+ARG SECURITY_UPDATES=none
+
 # Upgrade first: the base image lags behind Debian security fixes (glibc, zstd, ...).
-RUN apt-get update \
+RUN echo "Debian security updates as of ${SECURITY_UPDATES}" \
+    && apt-get update \
     && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends ca-certificates git tini \
     && rm -rf /var/lib/apt/lists/* \
