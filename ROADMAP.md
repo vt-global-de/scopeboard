@@ -13,7 +13,13 @@ CHANGELOG eines Releases steht.
 
 - 0.x-Versionen werden in GitLab getaggt (`v0.x.y`) und als Image veröffentlicht. Sie
   laufen intern in dev und bei Bedarf in test.
-- Die Veröffentlichung auf GitHub beginnt mit 1.0.0.
+- Auf GitHub erscheint Scopeboard mit 1.0.0, dann aber mit der vollständigen Historie:
+  alle Commits seit 0.1.0 mit ihren echten Daten, alle Tags ab `v0.1.0` und je Version
+  ein Release mit den Notizen aus dem CHANGELOG und dem ursprünglichen Datum. Vorher
+  geht nichts online.
+- Damit das sauber aufgeht, bekommt jede Version einen eigenen Release-Commit (Version in
+  `Cargo.toml`, CHANGELOG, Roadmap) mit Tag in GitLab. Neue Commits enthalten keine
+  internen Hostnamen, Zugangsdaten oder personenbezogenen Daten.
 - Bis 1.0.0 dürfen sich Dateiformat und REST-API noch ändern. Jede Änderung daran steht
   im CHANGELOG, mit Hinweisen zur Umstellung.
 
@@ -130,10 +136,22 @@ Ziel: alles, was 1.0.0 verspricht, ist festgelegt und erprobt.
   vorhandener Markdown-Dateien, Webhook und Wechsel von `local` auf `remote`.
 - Sicherheitsdurchsicht: Header, Sitzungen, Rechte, Abhängigkeiten.
 - Englische Dokumentation, Screenshots, LICENSE, CONTRIBUTING und SECURITY für GitHub.
+- Veröffentlichung der Historie vorbereiten, ohne etwas zu pushen:
+  - Historie erneut auf Secrets, interne Hosts und personenbezogene Daten prüfen.
+  - In einem separaten Klon mit `git filter-repo` aufbereiten: interne Hosts
+    (Registry, GitLab) durch Platzhalter ersetzen, Autor auf die GitHub-Adresse
+    umschreiben, Verweise auf interne Projekte entfernen. Commit-Daten bleiben erhalten,
+    GitLab bleibt unverändert.
+  - Entscheiden, ob `Co-Authored-By`-Zeilen bleiben.
+  - Tags `v0.1.0` bis zur aktuellen Version im aufbereiteten Klon setzen. Für 0.3.0 fehlt
+    in der Historie der Versionssprung (der Code nennt dort noch 0.2.0): entweder beim
+    Aufbereiten korrigieren oder den Tag trotzdem setzen und es im Release vermerken.
+  - Release-Notizen je Version aus dem CHANGELOG mit Originaldatum vorbereiten.
 
 ## 1.0.0 — Erste öffentliche Version
 
-- Veröffentlichung auf GitHub mit stabilem Dateiformat v1 und REST-API v1.
+- Veröffentlichung auf GitHub mit stabilem Dateiformat v1 und REST-API v1, in einem
+  Schritt mit vollständiger Historie, allen Tags und Releases ab 0.1.0.
 - Ab hier gilt Semantic Versioning für Dateiformat, API und Konfiguration.
 
 ## Nach 1.0.0 (Ideen)
