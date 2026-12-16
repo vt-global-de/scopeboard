@@ -61,7 +61,7 @@ Ziel: Scopeboard vollständig auf Deutsch und Englisch.
 - Pipeline auf etwa 8 Minuten bringen (Ziel wie bei Scope): Server ohne LTO bauen, Test
   und Image-Build parallel, Jobzeiten mit warmem Cache auswerten.
 
-## 0.4 — Administration
+## 0.4 — Administration · Umgesetzt, Release offen
 
 Ziel: Konten und Zugriffe im Browser nachvollziehen und steuern.
 

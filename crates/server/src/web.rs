@@ -392,14 +392,19 @@ fn session_cookie(service: &Scopeboard, value: &str, max_age: u64) -> HeaderValu
         .expect("cookie is ASCII")
 }
 
+fn user_agent(req: &Request) -> String {
+    req.headers().get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default().to_string()
+}
+
 async fn login(State(state): State<AppState>, req: Request) -> Response {
     let client = req.extensions().get::<RequestAuth>().map(|a| a.client.clone()).unwrap_or_default();
+    let agent = user_agent(&req);
     let Form(form) = match Form::<LoginForm>::from_request(req, &()).await {
         Ok(form) => form,
         Err(_) => return Redirect::to("/anmelden").into_response(),
     };
     let next = safe_next(&form.weiter).to_string();
-    match state.service.login(&form.username, &form.password, &client).await {
+    match state.service.login(&form.username, &form.password, &client, &agent).await {
         Ok((token, _)) => {
             let cookie = session_cookie(&state.service, &token, state.service.config().session_ttl.as_secs());
             ([(header::SET_COOKIE, cookie)], Redirect::to(&next)).into_response()
@@ -427,6 +432,7 @@ struct SetupForm {
 /// First-run setup: creates the first admin account and signs it in.
 async fn setup(State(state): State<AppState>, req: Request) -> Response {
     let client = req.extensions().get::<RequestAuth>().map(|a| a.client.clone()).unwrap_or_default();
+    let agent = user_agent(&req);
     let Form(form) = match Form::<SetupForm>::from_request(req, &()).await {
         Ok(form) => form,
         Err(_) => return Redirect::to("/einrichten").into_response(),
@@ -435,7 +441,7 @@ async fn setup(State(state): State<AppState>, req: Request) -> Response {
     if form.password != form.password_repeat {
         return fail("Die Passwörter stimmen nicht überein.");
     }
-    match state.service.setup_admin(&form.code, &form.username, &form.display_name, &form.password, &client).await {
+    match state.service.setup_admin(&form.code, &form.username, &form.display_name, &form.password, &client, &agent).await {
         Ok((token, _)) => {
             let cookie = session_cookie(&state.service, &token, state.service.config().session_ttl.as_secs());
             ([(header::SET_COOKIE, cookie)], Redirect::to("/")).into_response()
@@ -446,8 +452,9 @@ async fn setup(State(state): State<AppState>, req: Request) -> Response {
 }
 
 async fn logout(State(state): State<AppState>, req: Request) -> Response {
-    if let Some(token) = req.extensions().get::<RequestAuth>().and_then(|a| a.session_token.clone())
-        && let Err(err) = state.service.logout(&token).await
+    let auth = req.extensions().get::<RequestAuth>().cloned().unwrap_or_default();
+    if let Some(token) = auth.session_token
+        && let Err(err) = state.service.logout(&token, &auth.client).await
     {
         tracing::warn!(error = %err, "Sitzung konnte nicht beendet werden");
     }

@@ -101,6 +101,8 @@ pub fn App() -> impl IntoView {
                     <Route path=path!("/entwuerfe") view=DraftsPage />
                     <Route path=path!("/konto") view=AccountPage />
                     <Route path=path!("/admin/konten") view=UsersPage />
+                    <Route path=path!("/admin/protokoll") view=AccessLogPage />
+                    <Route path=path!("/admin/system") view=SystemPage />
                     <ParentRoute path=path!("/p/:slug") view=ProjectLayout>
                         <Route path=path!("") view=BoardPage />
                         <Route path=path!("/karte/:id") view=CardPage />
@@ -290,6 +292,8 @@ fn AdminLinks() -> impl IntoView {
                         view! {
                             <div class="nav-section">{t("Administration")}</div>
                             <NavLink href="/admin/konten" icon=IconName::Users label=t("Konten") admin=true />
+                            <NavLink href="/admin/protokoll" icon=IconName::Log label=t("Zugriffsprotokoll") admin=true />
+                            <NavLink href="/admin/system" icon=IconName::Server label=t("System") admin=true />
                         }
                     })
             }}

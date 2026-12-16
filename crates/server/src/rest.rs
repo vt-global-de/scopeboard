@@ -11,7 +11,9 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Extension, Json, Router};
-use scopeboard_core::model::{BoardSettings, CardInput, CardPatch, NewProject, UserInfo, WriteOutcome};
+use scopeboard_core::model::{
+    AccessLogEntry, AccessLogQuery, BoardSettings, CardInput, CardPatch, NewProject, UserInfo, WriteOutcome, format_iso,
+};
 use scopeboard_store::ops::Operation;
 use scopeboard_store::{Actor, Scopeboard, ServiceError, change};
 use serde::Deserialize;
@@ -33,6 +35,7 @@ pub fn routes() -> Router<AppState> {
         .route("/projects/{slug}/cards", axum::routing::post(create_card))
         .route("/projects/{slug}/cards/{id}", get(card).put(update_card).patch(patch_card).delete(delete_card))
         .route("/projects/{slug}/cards/{id}/history", get(card_history))
+        .route("/admin/access-log.csv", get(access_log_csv))
 }
 
 type ApiResult = Result<Response, Response>;
@@ -338,4 +341,78 @@ async fn import(
     let preview = scopeboard_core::import::preview(&body.markdown, &open, &board.done_status);
     let scope = (body.with_scope && !preview.scope.trim().is_empty()).then_some(preview.scope);
     write(service, &actor, Operation::Import { project: slug, scope, cards: preview.cards }).await
+}
+
+// ---- administration ---------------------------------------------------------------
+
+/// One CSV field. Quotes where needed and defuses values a spreadsheet would
+/// read as a formula.
+fn csv_field(value: &str) -> String {
+    let value = if value.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{value}") } else { value.to_string() };
+    if value.contains([',', '"', '\n', '\r']) { format!("\"{}\"", value.replace('"', "\"\"")) } else { value }
+}
+
+fn access_log_csv_text(entries: &[AccessLogEntry]) -> String {
+    let mut out = String::from("time,event,result,account,actor,client,detail\n");
+    for entry in entries {
+        let fields = [
+            format_iso(entry.at),
+            entry.event.as_str().to_string(),
+            if entry.event.is_failure() { "failure" } else { "success" }.to_string(),
+            entry.username.clone(),
+            entry.actor.clone().unwrap_or_default(),
+            entry.client.clone(),
+            entry.detail.clone(),
+        ];
+        out.push_str(&fields.iter().map(|f| csv_field(f)).collect::<Vec<_>>().join(","));
+        out.push('\n');
+    }
+    out
+}
+
+/// Access log as CSV, filtered like the page (`from`, `to`, `username`, `event`).
+async fn access_log_csv(
+    State(state): State<AppState>,
+    Extension(caller): Extension<Caller>,
+    Query(query): Query<AccessLogQuery>,
+) -> ApiResult {
+    let user = user(&caller)?;
+    let entries = svc(&state).access_log_export(&user, &query).await.map_err(service_error)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (header::CONTENT_DISPOSITION, "attachment; filename=\"scopeboard-access-log.csv\""),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        access_log_csv_text(&entries),
+    )
+        .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use scopeboard_core::model::AccessEvent;
+
+    use super::*;
+
+    #[test]
+    fn csv_quoting() {
+        assert_eq!(csv_field("anna"), "anna");
+        assert_eq!(csv_field("a,b"), "\"a,b\"");
+        assert_eq!(csv_field("sag \"hallo\""), "\"sag \"\"hallo\"\"\"");
+        assert_eq!(csv_field("=HYPERLINK(1)"), "'=HYPERLINK(1)");
+        let entry = AccessLogEntry {
+            id: 1,
+            at: 0,
+            event: AccessEvent::LoginFailed,
+            username: "mallory".into(),
+            actor: None,
+            client: "10.0.0.9".into(),
+            detail: "wrong_password".into(),
+        };
+        assert_eq!(
+            access_log_csv_text(&[entry]),
+            "time,event,result,account,actor,client,detail\n1970-01-01T00:00:00Z,login_failed,failure,mallory,,10.0.0.9,wrong_password\n"
+        );
+    }
 }

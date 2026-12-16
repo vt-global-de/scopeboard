@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use scopeboard_core::model::Role;
+use scopeboard_core::model::{AccessEvent, Role};
 use scopeboard_store::StoreConfig;
 use scopeboard_store::auth;
 use scopeboard_store::db::Db;
@@ -107,6 +107,7 @@ async fn serve() -> Result<(), String> {
     let askpass = std::env::current_exe().ok();
     let service = scopeboard_store::Scopeboard::start(config, askpass).await?;
     tokio::spawn(service.clone().run_sync_loop());
+    tokio::spawn(service.clone().run_maintenance_loop());
     web::serve(service).await
 }
 
@@ -135,6 +136,7 @@ async fn user(command: UserCommand) -> Result<(), String> {
             let hash = auth::hash_password(&password)?;
             let display_name = if display_name.trim().is_empty() { username.clone() } else { display_name };
             db.create_user(username.clone(), display_name, email, hash, role).await.map_err(|e| e.to_string())?;
+            log_cli(&db, AccessEvent::AccountCreated, &username, role.as_str()).await;
             eprintln!("Konto `{username}` angelegt.");
         }
         UserCommand::SetPassword { username } => {
@@ -148,10 +150,18 @@ async fn user(command: UserCommand) -> Result<(), String> {
             let hash = auth::hash_password(&password)?;
             db.set_password(user.info.id, hash).await.map_err(|e| e.to_string())?;
             db.delete_sessions_of(user.info.id, None).await.map_err(|e| e.to_string())?;
+            log_cli(&db, AccessEvent::PasswordReset, &user.info.username, "").await;
             eprintln!("Passwort von `{username}` gesetzt, Sitzungen beendet.");
         }
     }
     Ok(())
+}
+
+/// Records an account command of the command line in the access log.
+async fn log_cli(db: &Db, event: AccessEvent, username: &str, detail: &str) {
+    if let Err(err) = db.log_access(event, username, Some("cli"), "cli", detail).await {
+        eprintln!("Hinweis: Zugriffsprotokoll konnte nicht geschrieben werden: {err}");
+    }
 }
 
 /// Plain HTTP request against `path`, without extra dependencies.

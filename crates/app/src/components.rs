@@ -140,3 +140,55 @@ pub fn ConfirmHost(dialog: ConfirmDialog) -> impl IntoView {
         </Show>
     }
 }
+
+/// Browser sessions of an account. `on_end` ends one; the session of the
+/// viewer is marked instead and ends by signing out.
+#[component]
+pub fn SessionTable(sessions: Vec<scopeboard_core::model::SessionInfo>, on_end: Callback<i64>) -> impl IntoView {
+    use crate::util::{describe_agent, format_time};
+    if sessions.is_empty() {
+        return view! { <p class="muted">{t("Keine aktiven Sitzungen.")}</p> }.into_any();
+    }
+    view! {
+        <table class="table sessions">
+            <thead>
+                <tr>
+                    <th>{t("Browser")}</th>
+                    <th>{t("Adresse")}</th>
+                    <th>{t("Angemeldet")}</th>
+                    <th>{t("Zuletzt aktiv")}</th>
+                    <th>{t("Läuft ab")}</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                {sessions
+                    .into_iter()
+                    .map(|session| {
+                        let id = session.id;
+                        view! {
+                            <tr>
+                                <td title=session.user_agent.clone()>{describe_agent(&session.user_agent)}</td>
+                                <td><code>{session.client.clone()}</code></td>
+                                <td class="small">{format_time(session.created_at)}</td>
+                                <td class="small">{format_time(session.last_seen_at)}</td>
+                                <td class="small">{format_time(session.expires_at)}</td>
+                                <td>
+                                    {if session.current {
+                                        view! { <span class="badge ok">{t("Diese Sitzung")}</span> }.into_any()
+                                    } else {
+                                        view! {
+                                            <button class="small danger" on:click=move |_| on_end.run(id)>{t("Beenden")}</button>
+                                        }
+                                            .into_any()
+                                    }}
+                                </td>
+                            </tr>
+                        }
+                    })
+                    .collect_view()}
+            </tbody>
+        </table>
+    }
+    .into_any()
+}

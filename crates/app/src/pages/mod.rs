@@ -1,6 +1,7 @@
 //! Pages of the interface, one module per area.
 
 mod account;
+mod admin;
 mod board;
 mod card;
 mod drafts;
@@ -10,6 +11,7 @@ mod projects;
 mod users;
 
 pub use account::AccountPage;
+pub use admin::{AccessLogPage, SystemPage};
 pub use board::BoardPage;
 pub use card::CardPage;
 pub use drafts::DraftsPage;

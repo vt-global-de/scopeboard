@@ -41,7 +41,7 @@ fn config_with(data: &Path, mode: GitMode, url: &str, schema: &str) -> Config {
 
 async fn actor(service: &Scopeboard, source: ChangeSource) -> Actor {
     if service.db().user_by_name("admin".into()).await.unwrap().is_none() {
-        service.create_user(None, "admin", "", "", "ein sicheres Passwort", Role::Admin).await.unwrap();
+        service.create_user(None, "admin", "", "", "ein sicheres Passwort", Role::Admin, "test").await.unwrap();
     }
     let user = service.db().user_by_name("admin".into()).await.unwrap().unwrap().info;
     Actor { user, source }

@@ -20,9 +20,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
 use scopeboard_core::model::{
-    AccountSummary, ApiTokenSummary, BoardSettings, BoardView, CardDetail, CardRevision, ChangeEvent, ChangeSource, CommitInfo,
-    ConflictResolution, DocumentView, DraftStatus, DraftSummary, ProjectContext, ProjectSummary, Role, StorageStatus, UserInfo,
-    WriteOutcome,
+    AccessEvent, AccessLogEntry, AccessLogPage, AccessLogQuery, AccountSummary, ApiTokenSummary, BoardSettings, BoardView,
+    CardDetail, CardRevision, ChangeEvent, ChangeSource, CommitInfo, ConflictResolution, DocumentView, DraftStatus, DraftSummary,
+    ProjectContext, ProjectSummary, Role, SessionInfo, StorageStatus, SystemInfo, UserInfo, WriteOutcome, date_to_epoch,
 };
 use scopeboard_core::remote::normalize_remote;
 use scopeboard_core::{PROJECTS_DIR, card_path, project_dir};
@@ -132,6 +132,39 @@ fn is_object_id(id: &str) -> bool {
 
 /// How many times a write is retried after the branch moved on.
 const MAX_ATTEMPTS: usize = 4;
+
+/// Setting: days the access log is kept.
+const LOG_RETENTION_KEY: &str = "access_log_retention_days";
+pub const DEFAULT_LOG_RETENTION_DAYS: u32 = 90;
+pub const MAX_LOG_RETENTION_DAYS: u32 = 3650;
+/// Entries per page of the access log in the interface.
+const LOG_PAGE_SIZE: i64 = 100;
+/// Upper bound for one CSV export.
+const LOG_EXPORT_LIMIT: i64 = 100_000;
+
+/// Keeps a stored `User-Agent` short.
+fn short_agent(user_agent: &str) -> String {
+    user_agent.chars().take(300).collect()
+}
+
+/// Bytes used by the files below a directory; links are not followed.
+fn dir_size(path: &std::path::Path) -> u64 {
+    let mut total = 0;
+    let mut stack = vec![path.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            // `DirEntry::metadata` does not follow symbolic links.
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if meta.is_file() {
+                total += meta.len();
+            }
+        }
+    }
+    total
+}
 
 pub struct Scopeboard {
     config: Config,
@@ -279,6 +312,7 @@ impl Scopeboard {
         display_name: &str,
         password: &str,
         client: &str,
+        user_agent: &str,
     ) -> Result<(String, UserInfo)> {
         if !self.needs_setup().await {
             return Err(ServiceError::Invalid("Scopeboard ist bereits eingerichtet.".into()));
@@ -292,6 +326,7 @@ impl Scopeboard {
         if !auth::secrets_equal(&auth::normalize_setup_code(code), &auth::normalize_setup_code(&self.setup_code)) {
             self.throttle.failure(&keys);
             tracing::warn!(client, "Einrichtung mit falschem Code versucht");
+            self.audit(AccessEvent::SetupFailed, username.trim(), None, client, "").await;
             return Err(ServiceError::Invalid("Der Einrichtungscode ist falsch. Er steht im Log des Containers.".into()));
         }
         let username = username.trim();
@@ -307,10 +342,9 @@ impl Scopeboard {
         self.needs_setup.store(false, Ordering::SeqCst);
         self.throttle.success(&keys);
         let user = self.db.user_by_id(id).await?.ok_or_else(|| ServiceError::Storage("Konto nicht gefunden.".into()))?.info;
-        let token = auth::new_token("");
-        self.db.create_session(auth::token_hash(&token), user.id, self.config.session_ttl.as_secs() as i64).await?;
-        self.db.touch_login(user.id).await?;
+        let token = self.open_session(&user, client, user_agent).await?;
         tracing::info!(username = %user.username, client, "Ersteinrichtung abgeschlossen, Admin-Konto angelegt");
+        self.audit(AccessEvent::Setup, &user.username, None, client, "").await;
         Ok((token, user))
     }
 
@@ -817,37 +851,61 @@ impl Scopeboard {
         vec![format!("user:{}", username.to_lowercase()), format!("client:{client}")]
     }
 
+    /// Writes an entry to the access log. A failing log does not stop the
+    /// action; it is reported in the application log instead.
+    async fn audit(&self, event: AccessEvent, username: &str, actor: Option<&str>, client: &str, detail: &str) {
+        let username: String = username.chars().take(100).collect();
+        if let Err(err) = self.db.log_access(event, &username, actor, client, detail).await {
+            tracing::error!(error = %err, event = event.as_str(), username, "Zugriffsprotokoll konnte nicht geschrieben werden");
+        }
+    }
+
+    async fn open_session(&self, user: &UserInfo, client: &str, user_agent: &str) -> Result<String> {
+        let token = auth::new_token("");
+        let ttl = self.config.session_ttl.as_secs() as i64;
+        self.db.create_session(auth::token_hash(&token), user.id, ttl, client.to_string(), short_agent(user_agent)).await?;
+        self.db.touch_login(user.id).await?;
+        Ok(token)
+    }
+
     /// Checks credentials and opens a session. Returns the session token.
-    pub async fn login(&self, username: &str, password: &str, client: &str) -> Result<(String, UserInfo)> {
+    pub async fn login(&self, username: &str, password: &str, client: &str, user_agent: &str) -> Result<(String, UserInfo)> {
         let username = username.trim();
         let keys = Self::client_keys(username, client);
         if let Some(wait) = self.throttle.blocked_for(&keys) {
+            self.audit(AccessEvent::LoginBlocked, username, None, client, "").await;
             return Err(ServiceError::Throttled(wait.as_secs().max(1)));
         }
         let user = self.db.user_by_name(username.to_string()).await?;
-        let valid = match &user {
-            Some(user) if !user.disabled => auth::verify_password(password, &user.password_hash),
-            _ => {
+        let failure = match &user {
+            Some(user) if !user.disabled => (!auth::verify_password(password, &user.password_hash)).then_some("wrong_password"),
+            Some(_) => {
                 auth::dummy_verify(password);
-                false
+                Some("account_locked")
+            }
+            None => {
+                auth::dummy_verify(password);
+                Some("unknown_account")
             }
         };
-        if !valid {
+        if let Some(reason) = failure {
             self.throttle.failure(&keys);
-            tracing::warn!(username, client, "Anmeldung fehlgeschlagen");
+            tracing::warn!(username, client, reason, "Anmeldung fehlgeschlagen");
+            self.audit(AccessEvent::LoginFailed, username, None, client, reason).await;
             return Err(ServiceError::Invalid("Benutzername oder Passwort ist falsch.".into()));
         }
         self.throttle.success(&keys);
         let user = user.expect("valid implies user").info;
-        let token = auth::new_token("");
-        self.db.create_session(auth::token_hash(&token), user.id, self.config.session_ttl.as_secs() as i64).await?;
-        self.db.touch_login(user.id).await?;
+        let token = self.open_session(&user, client, user_agent).await?;
         tracing::info!(username = %user.username, "Angemeldet");
+        self.audit(AccessEvent::Login, &user.username, None, client, "").await;
         Ok((token, user))
     }
 
-    pub async fn logout(&self, token: &str) -> Result<()> {
-        self.db.delete_session(auth::token_hash(token)).await?;
+    pub async fn logout(&self, token: &str, client: &str) -> Result<()> {
+        if let Some(username) = self.db.delete_session(auth::token_hash(token)).await? {
+            self.audit(AccessEvent::Logout, &username, None, client, "").await;
+        }
         Ok(())
     }
 
@@ -871,6 +929,7 @@ impl Scopeboard {
         current: &str,
         new: &str,
         session_token: Option<&str>,
+        client: &str,
     ) -> Result<()> {
         let stored = self.db.user_by_id(user.id).await?.ok_or(ServiceError::Unauthorized)?;
         if !auth::verify_password(current, &stored.password_hash) {
@@ -881,6 +940,7 @@ impl Scopeboard {
         self.db.set_password(user.id, hash).await?;
         // Other sessions end; the current one stays.
         self.db.delete_sessions_of(user.id, session_token.map(auth::token_hash)).await?;
+        self.audit(AccessEvent::PasswordChanged, &user.username, None, client, "").await;
         Ok(())
     }
 
@@ -900,7 +960,7 @@ impl Scopeboard {
     }
 
     /// Creates an API token and returns it once.
-    pub async fn create_api_token(&self, user: &UserInfo, name: &str) -> Result<String> {
+    pub async fn create_api_token(&self, user: &UserInfo, name: &str, client: &str) -> Result<String> {
         let name = name.trim();
         if name.is_empty() || name.len() > 100 {
             return Err(ServiceError::Invalid("Der Token braucht einen Namen (höchstens 100 Zeichen).".into()));
@@ -908,14 +968,178 @@ impl Scopeboard {
         let token = auth::new_token(auth::API_TOKEN_PREFIX);
         let prefix: String = token.chars().take(auth::API_TOKEN_PREFIX.len() + 6).collect();
         self.db.create_api_token(user.id, name.to_string(), prefix, auth::token_hash(&token)).await?;
+        self.audit(AccessEvent::TokenCreated, &user.username, None, client, name).await;
         Ok(token)
     }
 
-    pub async fn delete_api_token(&self, user: &UserInfo, id: i64) -> Result<()> {
-        if self.db.delete_api_token(user.id, id).await? {
-            Ok(())
-        } else {
-            Err(ServiceError::NotFound("Diesen Token gibt es nicht.".into()))
+    pub async fn delete_api_token(&self, user: &UserInfo, id: i64, client: &str) -> Result<()> {
+        match self.db.delete_api_token(user.id, id).await? {
+            Some(name) => {
+                self.audit(AccessEvent::TokenDeleted, &user.username, None, client, &name).await;
+                Ok(())
+            }
+            None => Err(ServiceError::NotFound("Diesen Token gibt es nicht.".into())),
+        }
+    }
+
+    // ---- sessions --------------------------------------------------------------
+
+    /// Sessions of the signed-in account; the asking one is marked.
+    pub async fn own_sessions(&self, user: &UserInfo, session_token: Option<&str>) -> Result<Vec<SessionInfo>> {
+        Ok(self.db.list_sessions(user.id, session_token.map(auth::token_hash)).await?)
+    }
+
+    /// Ends one of the own sessions, or all others with `id = None`. The
+    /// asking session ends by signing out, not here.
+    pub async fn end_own_sessions(
+        &self,
+        user: &UserInfo,
+        id: Option<i64>,
+        session_token: Option<&str>,
+        client: &str,
+    ) -> Result<()> {
+        let current = session_token.map(auth::token_hash);
+        let ended = match id {
+            Some(id) => {
+                let sessions = self.db.list_sessions(user.id, current).await?;
+                match sessions.iter().find(|s| s.id == id) {
+                    None => return Err(ServiceError::NotFound("Diese Sitzung gibt es nicht mehr.".into())),
+                    Some(s) if s.current => {
+                        return Err(ServiceError::Invalid("Die aktuelle Sitzung endet mit dem Abmelden.".into()));
+                    }
+                    Some(_) => u64::from(self.db.delete_session_of(user.id, id).await?),
+                }
+            }
+            None => self.db.delete_sessions_of(user.id, current).await?,
+        };
+        if ended > 0 {
+            self.audit(AccessEvent::SessionsEnded, &user.username, None, client, &ended.to_string()).await;
+        }
+        Ok(())
+    }
+
+    pub async fn user_sessions(&self, admin: &UserInfo, id: i64) -> Result<Vec<SessionInfo>> {
+        Self::require_admin(admin)?;
+        Ok(self.db.list_sessions(id, None).await?)
+    }
+
+    /// Ends one session of an account, or all of them with `session = None`.
+    pub async fn end_user_sessions(&self, admin: &UserInfo, id: i64, session: Option<i64>, client: &str) -> Result<()> {
+        Self::require_admin(admin)?;
+        let target = self.db.user_by_id(id).await?.ok_or_else(|| ServiceError::NotFound("Unbekanntes Konto.".into()))?;
+        let ended = match session {
+            Some(session) => u64::from(self.db.delete_session_of(id, session).await?),
+            None => self.db.delete_sessions_of(id, None).await?,
+        };
+        if ended > 0 {
+            let detail = ended.to_string();
+            self.audit(AccessEvent::SessionsEnded, &target.info.username, Some(&admin.username), client, &detail).await;
+        }
+        Ok(())
+    }
+
+    // ---- access log and system -------------------------------------------------
+
+    fn log_bounds(query: &AccessLogQuery) -> Result<(Option<i64>, Option<i64>)> {
+        let parse = |value: &Option<String>| -> Result<Option<i64>> {
+            match value.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                None => Ok(None),
+                Some(date) => date_to_epoch(date)
+                    .map(Some)
+                    .ok_or_else(|| ServiceError::Invalid(format!("Ungültiges Datum `{date}`, erwartet JJJJ-MM-TT."))),
+            }
+        };
+        // The end date counts as a whole day.
+        Ok((parse(&query.from)?, parse(&query.to)?.map(|t| t + 86_400)))
+    }
+
+    fn log_username(query: &AccessLogQuery) -> Option<String> {
+        query.username.as_deref().map(str::trim).filter(|v| !v.is_empty()).map(str::to_string)
+    }
+
+    pub async fn access_log(&self, admin: &UserInfo, query: &AccessLogQuery) -> Result<AccessLogPage> {
+        Self::require_admin(admin)?;
+        let (from, until) = Self::log_bounds(query)?;
+        let mut entries =
+            self.db.access_log(from, until, Self::log_username(query), query.event, query.before_id, LOG_PAGE_SIZE + 1).await?;
+        let more = entries.len() as i64 > LOG_PAGE_SIZE;
+        entries.truncate(LOG_PAGE_SIZE as usize);
+        Ok(AccessLogPage { entries, more })
+    }
+
+    /// All entries matching the filter, for the CSV export.
+    pub async fn access_log_export(&self, admin: &UserInfo, query: &AccessLogQuery) -> Result<Vec<AccessLogEntry>> {
+        Self::require_admin(admin)?;
+        let (from, until) = Self::log_bounds(query)?;
+        Ok(self.db.access_log(from, until, Self::log_username(query), query.event, None, LOG_EXPORT_LIMIT).await?)
+    }
+
+    pub async fn log_retention_days(&self) -> Result<u32> {
+        let stored = self.db.setting(LOG_RETENTION_KEY).await?;
+        Ok(stored
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|d| (1..=MAX_LOG_RETENTION_DAYS).contains(d))
+            .unwrap_or(DEFAULT_LOG_RETENTION_DAYS))
+    }
+
+    pub async fn set_log_retention_days(&self, admin: &UserInfo, days: u32) -> Result<()> {
+        Self::require_admin(admin)?;
+        if !(1..=MAX_LOG_RETENTION_DAYS).contains(&days) {
+            return Err(ServiceError::Invalid(format!(
+                "Die Aufbewahrung muss zwischen 1 und {MAX_LOG_RETENTION_DAYS} Tagen liegen."
+            )));
+        }
+        self.db.set_setting(LOG_RETENTION_KEY, &days.to_string()).await?;
+        tracing::info!(days, username = %admin.username, "Aufbewahrung des Zugriffsprotokolls geändert");
+        Ok(())
+    }
+
+    pub async fn system_info(&self, admin: &UserInfo) -> Result<SystemInfo> {
+        Self::require_admin(admin)?;
+        let storage = self.storage_status().await;
+        let database_ok = self.database_ok().await;
+        let (schema_version, postgres_version) = self.db.versions().await.unwrap_or_default();
+        let dir = self.repo.dir().to_path_buf();
+        let repo_size = tokio::task::spawn_blocking(move || dir_size(&dir)).await.unwrap_or_default();
+        Ok(SystemInfo {
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            storage,
+            database_ok,
+            schema_version,
+            postgres_version,
+            database_size: self.db.database_size().await,
+            repo_size,
+            accounts: self.db.count_users().await.unwrap_or_default() as u32,
+            active_sessions: self.db.count_active_sessions().await.unwrap_or_default(),
+            log_entries: self.db.count_access_log().await.unwrap_or_default(),
+            log_retention_days: self.log_retention_days().await.unwrap_or(DEFAULT_LOG_RETENTION_DAYS),
+        })
+    }
+
+    /// Removes expired sessions and access log entries past their retention.
+    pub async fn maintenance_once(&self) {
+        if !self.db_ready.load(Ordering::SeqCst) {
+            return;
+        }
+        match self.db.delete_expired_sessions().await {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(count, "Abgelaufene Sitzungen entfernt"),
+            Err(err) => tracing::warn!(error = %err, "Abgelaufene Sitzungen konnten nicht entfernt werden"),
+        }
+        let days = self.log_retention_days().await.unwrap_or(DEFAULT_LOG_RETENTION_DAYS);
+        match self.db.prune_access_log(days).await {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(count, days, "Alte Einträge des Zugriffsprotokolls entfernt"),
+            Err(err) => tracing::warn!(error = %err, "Zugriffsprotokoll konnte nicht aufgeräumt werden"),
+        }
+    }
+
+    /// Hourly housekeeping; returns never.
+    pub async fn run_maintenance_loop(self: Arc<Self>) {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            self.maintenance_once().await;
+            tokio::time::sleep(std::time::Duration::from_secs(59 * 60)).await;
         }
     }
 
@@ -928,6 +1152,7 @@ impl Scopeboard {
         Ok(self.db.list_users().await?)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn create_user(
         &self,
         admin: Option<&UserInfo>,
@@ -936,6 +1161,7 @@ impl Scopeboard {
         email: &str,
         password: &str,
         role: Role,
+        client: &str,
     ) -> Result<i64> {
         if let Some(admin) = admin {
             Self::require_admin(admin)?;
@@ -949,9 +1175,14 @@ impl Scopeboard {
         let display_name = display_name.trim();
         let display_name = if display_name.is_empty() { username } else { display_name };
         let hash = auth::hash_password(password).map_err(ServiceError::Storage)?;
-        Ok(self.db.create_user(username.to_string(), display_name.to_string(), email.trim().to_string(), hash, role).await?)
+        let id =
+            self.db.create_user(username.to_string(), display_name.to_string(), email.trim().to_string(), hash, role).await?;
+        let actor = admin.map(|a| a.username.as_str());
+        self.audit(AccessEvent::AccountCreated, username, actor, client, role.as_str()).await;
+        Ok(id)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn update_user(
         &self,
         admin: &UserInfo,
@@ -960,6 +1191,7 @@ impl Scopeboard {
         email: &str,
         role: Role,
         disabled: bool,
+        client: &str,
     ) -> Result<()> {
         Self::require_admin(admin)?;
         let target = self.db.user_by_id(id).await?.ok_or_else(|| ServiceError::NotFound("Unbekanntes Konto.".into()))?;
@@ -970,10 +1202,19 @@ impl Scopeboard {
         let display_name = display_name.trim();
         let display_name = if display_name.is_empty() { target.info.username.as_str() } else { display_name };
         self.db.update_user(id, display_name.to_string(), email.trim().to_string(), role, disabled).await?;
+        let (name, actor) = (target.info.username.as_str(), Some(admin.username.as_str()));
+        if target.info.role != role {
+            let detail = format!("{} → {}", target.info.role.as_str(), role.as_str());
+            self.audit(AccessEvent::RoleChanged, name, actor, client, &detail).await;
+        }
+        if target.disabled != disabled {
+            let event = if disabled { AccessEvent::AccountLocked } else { AccessEvent::AccountUnlocked };
+            self.audit(event, name, actor, client, "").await;
+        }
         Ok(())
     }
 
-    pub async fn reset_password(&self, admin: Option<&UserInfo>, id: i64, password: &str) -> Result<()> {
+    pub async fn reset_password(&self, admin: Option<&UserInfo>, id: i64, password: &str, client: &str) -> Result<()> {
         if let Some(admin) = admin {
             Self::require_admin(admin)?;
         }
@@ -982,10 +1223,12 @@ impl Scopeboard {
         let hash = auth::hash_password(password).map_err(ServiceError::Storage)?;
         self.db.set_password(id, hash).await?;
         self.db.delete_sessions_of(id, None).await?;
+        let actor = admin.map(|a| a.username.as_str());
+        self.audit(AccessEvent::PasswordReset, &target.info.username, actor, client, "").await;
         Ok(())
     }
 
-    pub async fn delete_user(&self, admin: &UserInfo, id: i64) -> Result<()> {
+    pub async fn delete_user(&self, admin: &UserInfo, id: i64, client: &str) -> Result<()> {
         Self::require_admin(admin)?;
         if admin.id == id {
             return Err(ServiceError::Invalid("Das eigene Konto kann nicht gelöscht werden.".into()));
@@ -995,6 +1238,7 @@ impl Scopeboard {
             return Err(ServiceError::Invalid("Das letzte aktive Admin-Konto muss erhalten bleiben.".into()));
         }
         self.db.delete_user(id).await?;
+        self.audit(AccessEvent::AccountDeleted, &target.info.username, Some(&admin.username), client, "").await;
         Ok(())
     }
 }

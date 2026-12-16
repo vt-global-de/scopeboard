@@ -90,7 +90,8 @@ Entwurf vorgemerkt, `409` Konflikt.
 
 Wichtige Endpunkte: `/api/v1/me`, `/projects`, `/projects/{slug}/cards`,
 `/projects/{slug}/cards/{id}`, `/projects/{slug}/scope`, `/projects/{slug}/context`,
-`/projects/{slug}/history`, `/drafts`.
+`/projects/{slug}/history`, `/drafts`. Für Admins: `/admin/access-log.csv` (Filter
+`from`, `to` als `JJJJ-MM-TT`, `username`, `event`).
 
 ## Container
 

@@ -6,9 +6,9 @@
 use leptos::prelude::*;
 use leptos::server_fn::codec::Json;
 use scopeboard_core::model::{
-    AccountSummary, ApiTokenSummary, BoardSettings, BoardView, CardDetail, CardInput, CardRevision, CommitInfo,
-    ConflictResolution, DocumentView, DraftSummary, ImportPreview, ProjectContext, ProjectSummary, Role, StorageStatus, UserInfo,
-    WriteOutcome,
+    AccessLogPage, AccessLogQuery, AccountSummary, ApiTokenSummary, BoardSettings, BoardView, CardDetail, CardInput,
+    CardRevision, CommitInfo, ConflictResolution, DocumentView, DraftSummary, ImportPreview, ProjectContext, ProjectSummary,
+    Role, SessionInfo, StorageStatus, SystemInfo, UserInfo, WriteOutcome,
 };
 
 /// Text of a server function error without the framework prefix.
@@ -94,7 +94,10 @@ pub async fn whoami() -> Result<Option<UserInfo>, ServerFnError> {
 pub async fn change_password(current: String, new_password: String) -> Result<(), ServerFnError> {
     let user = current_user()?;
     let auth = request_auth();
-    service()?.change_own_password(&user, &current, &new_password, auth.session_token.as_deref()).await.map_err(fail)
+    service()?
+        .change_own_password(&user, &current, &new_password, auth.session_token.as_deref(), &auth.client)
+        .await
+        .map_err(fail)
 }
 
 /// Stores the interface language of the signed-in account; anonymous callers
@@ -114,13 +117,27 @@ pub async fn list_api_tokens() -> Result<Vec<ApiTokenSummary>, ServerFnError> {
 #[server(input = Json)]
 pub async fn create_api_token(name: String) -> Result<String, ServerFnError> {
     let user = current_user()?;
-    service()?.create_api_token(&user, &name).await.map_err(fail)
+    service()?.create_api_token(&user, &name, &request_auth().client).await.map_err(fail)
 }
 
 #[server(input = Json)]
 pub async fn delete_api_token(id: i64) -> Result<(), ServerFnError> {
     let user = current_user()?;
-    service()?.delete_api_token(&user, id).await.map_err(fail)
+    service()?.delete_api_token(&user, id, &request_auth().client).await.map_err(fail)
+}
+
+#[server]
+pub async fn list_own_sessions() -> Result<Vec<SessionInfo>, ServerFnError> {
+    let user = current_user()?;
+    service()?.own_sessions(&user, request_auth().session_token.as_deref()).await.map_err(fail)
+}
+
+/// Ends one own session, or all others with `id = None`.
+#[server(input = Json)]
+pub async fn end_own_sessions(id: Option<i64>) -> Result<(), ServerFnError> {
+    let user = current_user()?;
+    let auth = request_auth();
+    service()?.end_own_sessions(&user, id, auth.session_token.as_deref(), &auth.client).await.map_err(fail)
 }
 
 // ---- administration ---------------------------------------------------------
@@ -140,25 +157,68 @@ pub async fn create_user(
     role: Role,
 ) -> Result<i64, ServerFnError> {
     let user = current_user()?;
-    service()?.create_user(Some(&user), &username, &display_name, &email, &password, role).await.map_err(fail)
+    service()?
+        .create_user(Some(&user), &username, &display_name, &email, &password, role, &request_auth().client)
+        .await
+        .map_err(fail)
 }
 
 #[server(input = Json)]
 pub async fn update_user(id: i64, display_name: String, email: String, role: Role, disabled: bool) -> Result<(), ServerFnError> {
     let user = current_user()?;
-    service()?.update_user(&user, id, &display_name, &email, role, disabled).await.map_err(fail)
+    service()?.update_user(&user, id, &display_name, &email, role, disabled, &request_auth().client).await.map_err(fail)
 }
 
 #[server(input = Json)]
 pub async fn reset_user_password(id: i64, password: String) -> Result<(), ServerFnError> {
     let user = current_user()?;
-    service()?.reset_password(Some(&user), id, &password).await.map_err(fail)
+    service()?.reset_password(Some(&user), id, &password, &request_auth().client).await.map_err(fail)
 }
 
 #[server(input = Json)]
 pub async fn delete_user(id: i64) -> Result<(), ServerFnError> {
     let user = current_user()?;
-    service()?.delete_user(&user, id).await.map_err(fail)
+    service()?.delete_user(&user, id, &request_auth().client).await.map_err(fail)
+}
+
+#[server(input = Json)]
+pub async fn list_user_sessions(id: i64) -> Result<Vec<SessionInfo>, ServerFnError> {
+    let user = current_user()?;
+    service()?.user_sessions(&user, id).await.map_err(fail)
+}
+
+/// Ends one session of an account, or all of them with `session = None`.
+#[server(input = Json)]
+pub async fn end_user_sessions(id: i64, session: Option<i64>) -> Result<(), ServerFnError> {
+    let user = current_user()?;
+    service()?.end_user_sessions(&user, id, session, &request_auth().client).await.map_err(fail)
+}
+
+#[server(input = Json)]
+pub async fn get_access_log(query: AccessLogQuery) -> Result<AccessLogPage, ServerFnError> {
+    let user = current_user()?;
+    service()?.access_log(&user, &query).await.map_err(fail)
+}
+
+#[server]
+pub async fn get_log_retention() -> Result<u32, ServerFnError> {
+    let user = current_user()?;
+    if !user.role.is_admin() {
+        return Err(fail(scopeboard_store::ServiceError::Forbidden));
+    }
+    service()?.log_retention_days().await.map_err(fail)
+}
+
+#[server(input = Json)]
+pub async fn set_log_retention(days: u32) -> Result<(), ServerFnError> {
+    let user = current_user()?;
+    service()?.set_log_retention_days(&user, days).await.map_err(fail)
+}
+
+#[server]
+pub async fn get_system_info() -> Result<SystemInfo, ServerFnError> {
+    let user = current_user()?;
+    service()?.system_info(&user).await.map_err(fail)
 }
 
 // ---- reading ----------------------------------------------------------------

@@ -4,11 +4,25 @@ Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
 
 ## Unreleased
 
-## 0.3.0
-
-Historischer Entwicklungsstand vom 15. Dezember 2026.
-
 ### Neu
+
+- Administration mit drei Seiten: *Konten*, *Zugriffsprotokoll* und *System*, erreichbar
+  über die Seitenleiste und über Reiter.
+- Sitzungen: Admins sehen je Konto die aktiven Sitzungen (Browser, Adresse, Anmeldung,
+  letzte Aktivität) und beenden einzelne oder alle. Unter *Konto* sieht jede Person ihre
+  eigenen Sitzungen und beendet andere Geräte.
+- Zugriffsprotokoll in PostgreSQL: Anmeldungen (erfolgreich, fehlgeschlagen mit Grund,
+  gesperrt), Abmeldungen, Ersteinrichtung, Konten anlegen, sperren, entsperren und
+  löschen, Rollen- und Passwortänderungen, beendete Sitzungen, API-Tokens anlegen und
+  widerrufen. Mit Zeit, Konto, handelndem Admin, Client-Adresse und Ergebnis. Auch die
+  Befehle `scopeboard user add` und `user set-password` werden protokolliert.
+- Filter nach Zeitraum, Konto und Ereignis; Export als CSV, auch per REST unter
+  `GET /api/v1/admin/access-log.csv` (nur Admins).
+- Aufbewahrung des Protokolls in der Oberfläche einstellbar (Standard 90 Tage). Ein
+  stündlicher Lauf löscht ältere Einträge und abgelaufene Sitzungen.
+- Systemseite: Version, Git-Modus, Branch und Stand, Remote, letzter Abruf und Fehler,
+  offene Entwürfe, Speicherbelegung des Planungs-Repos, Datenbankstatus, PostgreSQL-
+  und Schema-Version, Datenbankgröße, Anzahl Konten, Sitzungen und Protokolleinträge.
 
 - Oberfläche auf Deutsch und Englisch. Der Umschalter sitzt in der Seitenleiste und auf
   der Anmeldeseite. Die Wahl wird pro Konto gespeichert; ohne Wahl gilt die Sprache des
@@ -28,6 +42,9 @@ Historischer Entwicklungsstand vom 15. Dezember 2026.
   Browser-Design an.
 
 ### Betrieb
+
+- Datenbank-Migration 3: Sitzungen erhalten ID, Client-Adresse und Browser; neue
+  Tabellen `access_log` und `settings`. Bestehende Sitzungen bleiben gültig.
 
 - Pipeline beschleunigt: Test und Image-Build laufen parallel, der Server wird ohne LTO
   gebaut (das WASM-Bundle bleibt voll optimiert), die doppelte WASM-Prüfung entfällt.

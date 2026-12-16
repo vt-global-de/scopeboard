@@ -1,6 +1,6 @@
 //! Small helpers shared by the pages.
 
-use scopeboard_core::model::{ChangeSource, Role, WriteOutcome};
+use scopeboard_core::model::{AccessEvent, ChangeSource, Role, WriteOutcome};
 
 use crate::i18n::{lang, t, tf, translate_message};
 
@@ -120,6 +120,98 @@ pub fn initials(name: &str) -> String {
     }
 }
 
+/// Name of an access log event in the interface language.
+pub fn event_label(event: AccessEvent) -> &'static str {
+    match event {
+        AccessEvent::Login => t("Anmeldung"),
+        AccessEvent::LoginFailed => t("Anmeldung fehlgeschlagen"),
+        AccessEvent::LoginBlocked => t("Anmeldung gesperrt"),
+        AccessEvent::Logout => t("Abmeldung"),
+        AccessEvent::Setup => t("Ersteinrichtung"),
+        AccessEvent::SetupFailed => t("Ersteinrichtung abgewiesen"),
+        AccessEvent::AccountCreated => t("Konto angelegt"),
+        AccessEvent::AccountLocked => t("Konto gesperrt"),
+        AccessEvent::AccountUnlocked => t("Konto entsperrt"),
+        AccessEvent::AccountDeleted => t("Konto gelöscht"),
+        AccessEvent::RoleChanged => t("Rolle geändert"),
+        AccessEvent::PasswordChanged => t("Passwort geändert"),
+        AccessEvent::PasswordReset => t("Passwort gesetzt"),
+        AccessEvent::SessionsEnded => t("Sitzungen beendet"),
+        AccessEvent::TokenCreated => t("API-Token erzeugt"),
+        AccessEvent::TokenDeleted => t("API-Token widerrufen"),
+    }
+}
+
+/// Details of a log entry: reason codes and roles in the interface language,
+/// everything else (token names, counts) as stored.
+pub fn event_detail(event: AccessEvent, detail: &str) -> String {
+    let role = |code: &str| Role::parse(code.trim()).map_or_else(|| code.trim().to_string(), |r| role_label(r).to_string());
+    match (event, detail) {
+        (_, "") => String::new(),
+        (AccessEvent::LoginFailed, "unknown_account") => t("Konto unbekannt").into(),
+        (AccessEvent::LoginFailed, "account_locked") => t("Konto gesperrt").into(),
+        (AccessEvent::LoginFailed, "wrong_password") => t("Passwort falsch").into(),
+        (AccessEvent::AccountCreated, code) => role(code),
+        (AccessEvent::RoleChanged, change) => match change.split_once('→') {
+            Some((from, to)) => format!("{} → {}", role(from), role(to)),
+            None => change.to_string(),
+        },
+        (AccessEvent::SessionsEnded, count) => tf("Anzahl: {0}", &[&count]),
+        (_, other) => other.to_string(),
+    }
+}
+
+/// Browser and system of a `User-Agent`, e.g. `Firefox · Linux`.
+pub fn describe_agent(agent: &str) -> String {
+    if agent.trim().is_empty() {
+        return t("unbekannt").into();
+    }
+    let browser = [
+        ("Edg/", "Edge"),
+        ("OPR/", "Opera"),
+        ("Firefox/", "Firefox"),
+        ("Chrome/", "Chrome"),
+        ("Safari/", "Safari"),
+        ("curl/", "curl"),
+    ]
+    .into_iter()
+    .find(|(marker, _)| agent.contains(marker))
+    .map(|(_, name)| name);
+    let system = [
+        ("Android", "Android"),
+        ("iPhone", "iOS"),
+        ("iPad", "iPadOS"),
+        ("Windows", "Windows"),
+        ("Mac OS X", "macOS"),
+        ("CrOS", "ChromeOS"),
+        ("Linux", "Linux"),
+    ]
+    .into_iter()
+    .find(|(marker, _)| agent.contains(marker))
+    .map(|(_, name)| name);
+    match (browser, system) {
+        (Some(b), Some(s)) => format!("{b} · {s}"),
+        (Some(name), None) | (None, Some(name)) => name.to_string(),
+        (None, None) => agent.chars().take(40).collect(),
+    }
+}
+
+/// A byte count in a readable unit, e.g. `12.5 MB`.
+pub fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    let text = if unit == 0 { format!("{bytes} B") } else { format!("{value:.1} {}", UNITS[unit]) };
+    match lang() {
+        crate::i18n::Lang::De => text.replace('.', ","),
+        crate::i18n::Lang::En => text,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +233,17 @@ mod tests {
         assert_eq!(format_date_in(Lang::De, 951_782_400), "29.02.2000");
         assert_eq!(format_time_in(Lang::En, 1_797_170_700), "13 Dec 2026, 14:05 UTC");
         assert_eq!(format_date_in(Lang::En, 951_782_400), "29 Feb 2000");
+    }
+
+    #[test]
+    fn agents() {
+        let firefox = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0";
+        assert_eq!(describe_agent(firefox), "Firefox · Linux");
+        let edge = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+        assert_eq!(describe_agent(edge), "Edge · Windows");
+        let iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+        assert_eq!(describe_agent(iphone), "Safari · iOS");
+        assert_eq!(describe_agent("curl/8.17.0"), "curl");
     }
 
     #[test]

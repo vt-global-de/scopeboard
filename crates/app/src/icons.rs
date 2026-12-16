@@ -16,6 +16,8 @@ pub enum IconName {
     Menu,
     Close,
     Plus,
+    Log,
+    Server,
 }
 
 impl IconName {
@@ -50,6 +52,10 @@ impl IconName {
             IconName::Menu => &["M4 6h16", "M4 12h16", "M4 18h16"],
             IconName::Close => &["M6 6l12 12", "M18 6L6 18"],
             IconName::Plus => &["M12 5v14", "M5 12h14"],
+            // A list with time marks.
+            IconName::Log => &["M4 6h2", "M9 6h11", "M4 12h2", "M9 12h11", "M4 18h2", "M9 18h7"],
+            // Two stacked server units.
+            IconName::Server => &["M4 4h16v7H4z", "M4 13h16v7H4z", "M8 7.5h.01", "M8 16.5h.01"],
         }
     }
 }

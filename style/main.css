@@ -463,6 +463,29 @@ form.inline { display: inline; }
 .reset-row .inline-form { flex-wrap: wrap; align-items: flex-end; margin: 0.25rem 0; }
 .reset-row .inline-form label { display: flex; flex-direction: column; gap: 0.25rem; flex: 1 1 14rem; }
 
+/* Administration: tabs, filters, facts, sessions. */
+.admin-tabs { margin: -0.5rem 0 1.25rem; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
+.section-head h2, .section-head h3 { margin: 0; }
+.sub-panel { padding: 0.35rem 0.25rem; }
+.sub-panel h3 { font-size: 0.95rem; }
+.sub-panel .table { margin-top: 0.5rem; background: var(--surface); }
+.sessions code, .access-log code { font-size: 0.82em; }
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.85rem 1rem; align-items: end; }
+.filters label { display: flex; flex-direction: column; gap: 0.3rem; }
+.filter-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; grid-column: 1 / -1; }
+.table-card { padding: 0.4rem 0.6rem; overflow-x: auto; }
+.nowrap { white-space: nowrap; }
+.access-log tr.failed td:first-child { box-shadow: inset 3px 0 0 var(--error); }
+.badge.ok { color: var(--accent-soft-text); background: var(--ok-bg); border-color: color-mix(in srgb, var(--ok) 35%, transparent); white-space: nowrap; }
+.badge.fail { color: var(--error); background: var(--error-bg); border-color: color-mix(in srgb, var(--error) 35%, transparent); white-space: nowrap; }
+.admin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 1rem; }
+.admin-grid .card { margin-bottom: 0; }
+.admin-grid h2 { margin-top: 0; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.45rem 1.25rem; margin: 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; overflow-wrap: anywhere; }
+
 /* ---- toasts and dialog ---- */
 
 .toast {

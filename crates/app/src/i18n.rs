@@ -266,6 +266,7 @@ mod tests {
             include_str!("util.rs"),
             include_str!("prefs.rs"),
             include_str!("pages/account.rs"),
+            include_str!("pages/admin.rs"),
             include_str!("pages/board.rs"),
             include_str!("pages/card.rs"),
             include_str!("pages/drafts.rs"),

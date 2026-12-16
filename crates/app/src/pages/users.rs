@@ -4,8 +4,11 @@ use crate::i18n::{t, tf};
 use leptos_meta::Title;
 use scopeboard_core::model::{AccountSummary, Role};
 
-use crate::api::{create_user, delete_user, error_text, list_users, reset_user_password, update_user};
-use crate::components::{ErrorBox, Loading, NoticeBar, use_confirm};
+use super::admin::AdminHead;
+use crate::api::{
+    create_user, delete_user, end_user_sessions, error_text, list_user_sessions, list_users, reset_user_password, update_user,
+};
+use crate::components::{ErrorBox, Loading, NoticeBar, SessionTable, use_confirm};
 use crate::util::{Notice, format_time};
 
 const ROLES: [Role; 3] = [Role::Viewer, Role::Editor, Role::Admin];
@@ -20,12 +23,7 @@ pub fn UsersPage() -> impl IntoView {
     view! {
         <div class="admin-area">
             <Title text=t("Konten") />
-            <div class="page-head">
-                <div>
-                    <span class="eyebrow">{t("Administration")}</span>
-                    <h1>{t("Konten")}</h1>
-                </div>
-            </div>
+            <AdminHead title=t("Konten") />
             <NoticeBar notice />
             <NewUserForm notice on_created=reload />
             <Transition fallback=|| view! { <Loading /> }>
@@ -34,7 +32,7 @@ pub fn UsersPage() -> impl IntoView {
                         Ok(list) => view! {
                             <table class="table users">
                                 <thead>
-                                    <tr><th>{t("Konto")}</th><th>{t("Anzeigename")}</th><th>{t("E-Mail")}</th><th>{t("Rolle")}</th><th>{t("Gesperrt")}</th><th>{t("Letzte Anmeldung")}</th><th></th></tr>
+                                    <tr><th>{t("Konto")}</th><th>{t("Anzeigename")}</th><th>{t("E-Mail")}</th><th>{t("Rolle")}</th><th>{t("Gesperrt")}</th><th>{t("Sitzungen")}</th><th>{t("Letzte Anmeldung")}</th><th></th></tr>
                                 </thead>
                                 <tbody>
                                     {list.into_iter().map(|u| view! { <UserRow user=u notice on_change=reload /> }).collect_view()}
@@ -127,6 +125,8 @@ fn UserRow(
     let role = RwSignal::new(user.role);
     let disabled = RwSignal::new(user.disabled);
     let username = StoredValue::new(user.username.clone());
+    let session_count = RwSignal::new(user.active_sessions);
+    let sessions_open = RwSignal::new(false);
 
     let save = Action::new(move |_: &()| {
         let args = (display_name.get_untracked(), email.get_untracked(), role.get_untracked(), disabled.get_untracked());
@@ -175,6 +175,16 @@ fn UserRow(
             <td><input type="email" bind:value=email /></td>
             <td>{role_select(role)}</td>
             <td><input type="checkbox" bind:checked=disabled /></td>
+            <td>
+                <button
+                    class="link"
+                    title=t("Sitzungen anzeigen")
+                    aria-expanded=move || if sessions_open.get() { "true" } else { "false" }
+                    on:click=move |_| sessions_open.update(|open| *open = !*open)
+                >
+                    {move || session_count.get()}
+                </button>
+            </td>
             <td class="small">{user.last_login_at.map(format_time).unwrap_or_else(|| t("nie").into())}</td>
             <td>
                 <div class="row-actions">
@@ -193,9 +203,16 @@ fn UserRow(
                 </div>
             </td>
         </tr>
+        <Show when=move || sessions_open.get()>
+            <tr class="reset-row">
+                <td colspan="8">
+                    <UserSessions id username=username.get_value() count=session_count notice />
+                </td>
+            </tr>
+        </Show>
         <Show when=move || resetting.get()>
             <tr class="reset-row">
-                <td colspan="7">
+                <td colspan="8">
                     <form
                         class="inline-form"
                         on:submit=move |ev| {
@@ -255,5 +272,59 @@ mod tests {
         assert!(check_new_password("kurz", "kurz").is_err());
         assert!(check_new_password("lang-genug-1", "lang-genug-2").is_err());
         assert!(check_new_password("lang-genug-1", "lang-genug-1").is_ok());
+    }
+}
+
+/// Sessions of one account, opened from its row.
+#[component]
+fn UserSessions(id: i64, username: String, count: RwSignal<u32>, notice: RwSignal<Option<Notice>>) -> impl IntoView {
+    let version = RwSignal::new(0u32);
+    let sessions = Resource::new(move || version.get(), move |_| list_user_sessions(id));
+    let username = StoredValue::new(username);
+    let dialog = use_confirm();
+    let end = Action::new(move |session: &Option<i64>| {
+        let session = *session;
+        async move { end_user_sessions(id, session).await }
+    });
+    Effect::new(move |_| match end.value().get() {
+        Some(Ok(())) => {
+            notice.set(Some(Notice::Ok(tf("Sitzungen von `{0}` beendet.", &[&username.get_value()]))));
+            version.update(|v| *v += 1);
+        }
+        Some(Err(e)) => notice.set(Some(Notice::Error(error_text(&e)))),
+        None => {}
+    });
+    let on_end = Callback::new(move |session: i64| {
+        dialog.ask(t("Diese Sitzung beenden? Das Gerät wird abgemeldet."), t("Beenden"), move || {
+            end.dispatch(Some(session));
+        });
+    });
+    view! {
+        <div class="sub-panel">
+            <div class="section-head">
+                <h3>{move || tf("Sitzungen von `{0}`", &[&username.get_value()])}</h3>
+                <button
+                    class="small danger"
+                    on:click=move |_| {
+                        dialog.ask(tf("Alle Sitzungen von `{0}` beenden?", &[&username.get_value()]), t("Beenden"), move || {
+                            end.dispatch(None);
+                        });
+                    }
+                >
+                    {t("Alle beenden")}
+                </button>
+            </div>
+            <Transition fallback=|| view! { <Loading /> }>
+                {move || Suspend::new(async move {
+                    match sessions.await {
+                        Ok(list) => {
+                            count.set(list.len() as u32);
+                            view! { <SessionTable sessions=list on_end /> }.into_any()
+                        }
+                        Err(e) => view! { <ErrorBox error=e /> }.into_any(),
+                    }
+                })}
+            </Transition>
+        </div>
     }
 }

@@ -21,7 +21,7 @@ const ADMIN_PASSWORD: &str = "ein sicheres Passwort";
 
 async fn setup(dir: &std::path::Path) -> Option<(Arc<Scopeboard>, Router)> {
     let (service, router) = setup_empty(dir).await?;
-    service.create_user(None, "admin", "", "", ADMIN_PASSWORD, Role::Admin).await.expect("admin");
+    service.create_user(None, "admin", "", "", ADMIN_PASSWORD, Role::Admin, "test").await.expect("admin");
     Some((service, router))
 }
 
@@ -166,7 +166,7 @@ async fn rest_api_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let Some((service, router)) = setup(dir.path()).await else { return };
     let admin = service.db().user_by_name("admin".into()).await.unwrap().unwrap().info;
-    let token = service.create_api_token(&admin, "test").await.unwrap();
+    let token = service.create_api_token(&admin, "test", "test").await.unwrap();
 
     let res = send(&router, api("GET", "/api/v1/me", &token, None)).await;
     assert_eq!(res.status(), StatusCode::OK);
@@ -248,9 +248,9 @@ async fn rest_api_round_trip() {
     assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY, "base_version required");
 
     // Viewers read but do not write.
-    service.create_user(Some(&admin), "leser", "Leser", "", "noch ein Passwort", Role::Viewer).await.unwrap();
+    service.create_user(Some(&admin), "leser", "Leser", "", "noch ein Passwort", Role::Viewer, "test").await.unwrap();
     let viewer = service.db().user_by_name("leser".into()).await.unwrap().unwrap().info;
-    let viewer_token = service.create_api_token(&viewer, "lesen").await.unwrap();
+    let viewer_token = service.create_api_token(&viewer, "lesen", "test").await.unwrap();
     let res = send(&router, api("GET", "/api/v1/projects/web", &viewer_token, None)).await;
     assert_eq!(res.status(), StatusCode::OK);
     let res =
@@ -364,7 +364,7 @@ async fn interface_language() {
     assert!(html.contains("Username") && html.contains(r#"lang="en""#), "{html}");
 
     let admin = service.db().user_by_name("admin".into()).await.unwrap().unwrap().info;
-    let token = service.create_api_token(&admin, "test").await.unwrap();
+    let token = service.create_api_token(&admin, "test", "test").await.unwrap();
     let mut req = api("GET", "/api/v1/projects/gibt-es-nicht", &token, None);
     req.headers_mut().insert(header::ACCEPT_LANGUAGE, "en".parse().unwrap());
     let res = send(&router, req).await;
@@ -391,4 +391,101 @@ async fn interface_language() {
     let html = body_text(res).await;
     assert!(html.contains("No projects yet."), "{html}");
     assert!(service.set_language(&admin, Some("fr")).await.is_err());
+}
+
+#[tokio::test]
+async fn access_log_sessions_and_administration() {
+    use scopeboard_core::model::{AccessEvent, AccessLogQuery};
+
+    let dir = tempfile::tempdir().unwrap();
+    let Some((service, router)) = setup(dir.path()).await else { return };
+    let admin = service.db().user_by_name("admin".into()).await.unwrap().unwrap().info;
+
+    // A failed and a successful sign-in; the session remembers the browser.
+    let res = send(&router, form_login("admin", "falsches Passwort", Some(ORIGIN))).await;
+    assert!(location(&res).starts_with("/anmelden?fehler="));
+    let mut req = form_login("admin", ADMIN_PASSWORD, Some(ORIGIN));
+    req.headers_mut().insert(header::USER_AGENT, "Mozilla/5.0 (X11; Linux x86_64) Firefox/133.0".parse().unwrap());
+    let res = send(&router, req).await;
+    let session = res.headers().get(header::SET_COOKIE).unwrap().to_str().unwrap().split(';').next().unwrap().to_string();
+    let token = session.trim_start_matches("scopeboard_session=");
+    let sessions = service.own_sessions(&admin, Some(token)).await.unwrap();
+    assert_eq!(sessions.len(), 1);
+    assert!(sessions[0].current && sessions[0].user_agent.contains("Firefox"));
+
+    // The administration pages render for admins.
+    for (path, text) in [
+        ("/admin/protokoll", "Access log"),
+        ("/admin/system", "Planning repo"),
+        ("/admin/konten", "Sessions"),
+        ("/konto", "End all others"),
+    ] {
+        let req = Request::get(path).header(header::COOKIE, &session).body(Body::empty()).unwrap();
+        let res = send(&router, req).await;
+        assert_eq!(res.status(), StatusCode::OK, "{path}");
+        let html = body_text(res).await;
+        assert!(html.contains(text), "{path}: {text} fehlt");
+    }
+
+    // The current session cannot be ended from the list, only by signing out.
+    let err = service.end_own_sessions(&admin, Some(sessions[0].id), Some(token), "test").await.unwrap_err();
+    assert!(err.to_string().contains("Abmelden"), "{err}");
+
+    // Administration of another account is logged with the acting admin.
+    let id = service.create_user(Some(&admin), "bert", "Bert", "", "noch ein Passwort", Role::Viewer, "10.0.0.5").await.unwrap();
+    service.update_user(&admin, id, "Bert", "", Role::Editor, false, "10.0.0.5").await.unwrap();
+    service.update_user(&admin, id, "Bert", "", Role::Editor, true, "10.0.0.5").await.unwrap();
+    let page = service.access_log(&admin, &AccessLogQuery { username: Some("bert".into()), ..Default::default() }).await.unwrap();
+    let events: Vec<_> = page.entries.iter().map(|e| e.event).collect();
+    assert_eq!(events, vec![AccessEvent::AccountLocked, AccessEvent::RoleChanged, AccessEvent::AccountCreated]);
+    assert_eq!(page.entries[1].detail, "viewer → editor");
+    assert_eq!(page.entries[1].actor.as_deref(), Some("admin"));
+    assert_eq!(page.entries[1].client, "10.0.0.5");
+
+    // Signing out is logged and ends the session.
+    let req =
+        Request::post("/abmelden").header(header::ORIGIN, ORIGIN).header(header::COOKIE, &session).body(Body::empty()).unwrap();
+    send(&router, req).await;
+    assert!(service.own_sessions(&admin, None).await.unwrap().is_empty());
+
+    // CSV export: admins only, filtered like the page.
+    let admin_token = service.create_api_token(&admin, "export", "test").await.unwrap();
+    let res = send(&router, api("GET", "/api/v1/admin/access-log.csv?username=admin", &admin_token, None)).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(res.headers()[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/csv"));
+    let csv = body_text(res).await;
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines[0], "time,event,result,account,actor,client,detail");
+    for expected in [",token_created,success,admin,", ",logout,success,admin,", ",login,success,admin,"] {
+        assert!(lines.iter().any(|l| l.contains(expected)), "{expected} fehlt in:\n{csv}");
+    }
+    // The account filter also finds what the account did to others.
+    assert!(lines.iter().any(|l| l.contains(",role_changed,success,bert,admin,10.0.0.5,viewer → editor")), "{csv}");
+    let res =
+        send(&router, api("GET", "/api/v1/admin/access-log.csv?username=admin&event=login_failed", &admin_token, None)).await;
+    let csv = body_text(res).await;
+    let lines: Vec<&str> = csv.lines().skip(1).collect();
+    assert_eq!(lines.len(), 1, "{csv}");
+    assert!(lines[0].contains(",login_failed,failure,admin,") && lines[0].ends_with(",wrong_password"), "{csv}");
+    let res = send(&router, api("GET", "/api/v1/admin/access-log.csv?from=gestern", &admin_token, None)).await;
+    assert_eq!(res.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    service.update_user(&admin, id, "Bert", "", Role::Viewer, false, "test").await.unwrap();
+    let bert = service.db().user_by_id(id).await.unwrap().unwrap().info;
+    let viewer_token = service.create_api_token(&bert, "lesen", "test").await.unwrap();
+    let res = send(&router, api("GET", "/api/v1/admin/access-log.csv", &viewer_token, None)).await;
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert!(service.access_log(&bert, &AccessLogQuery::default()).await.is_err());
+    assert!(service.system_info(&bert).await.is_err());
+
+    // Retention is bounded; the system overview reports the database and the log.
+    assert!(service.set_log_retention_days(&admin, 0).await.is_err());
+    service.set_log_retention_days(&admin, 30).await.unwrap();
+    let info = service.system_info(&admin).await.unwrap();
+    assert!(info.database_ok);
+    assert_eq!(info.log_retention_days, 30);
+    assert_eq!(info.accounts, 2);
+    assert!(info.log_entries >= 8);
+    assert!(info.repo_size > 0);
+    service.maintenance_once().await;
 }

@@ -116,6 +116,9 @@ pub struct AccountSummary {
     pub disabled: bool,
     pub created_at: i64,
     pub last_login_at: Option<i64>,
+    /// Browser sessions that have not expired.
+    #[serde(default)]
+    pub active_sessions: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -125,6 +128,169 @@ pub struct ApiTokenSummary {
     pub prefix: String,
     pub created_at: i64,
     pub last_used_at: Option<i64>,
+}
+
+/// A browser session of an account.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub id: i64,
+    pub created_at: i64,
+    pub last_seen_at: i64,
+    pub expires_at: i64,
+    /// Client address at sign-in.
+    pub client: String,
+    /// `User-Agent` of the browser at sign-in.
+    pub user_agent: String,
+    /// The session of the request that asked.
+    pub current: bool,
+}
+
+/// What the access log records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccessEvent {
+    Login,
+    LoginFailed,
+    LoginBlocked,
+    Logout,
+    Setup,
+    SetupFailed,
+    AccountCreated,
+    AccountLocked,
+    AccountUnlocked,
+    AccountDeleted,
+    RoleChanged,
+    PasswordChanged,
+    PasswordReset,
+    SessionsEnded,
+    TokenCreated,
+    TokenDeleted,
+}
+
+impl AccessEvent {
+    pub const ALL: [AccessEvent; 16] = [
+        AccessEvent::Login,
+        AccessEvent::LoginFailed,
+        AccessEvent::LoginBlocked,
+        AccessEvent::Logout,
+        AccessEvent::Setup,
+        AccessEvent::SetupFailed,
+        AccessEvent::AccountCreated,
+        AccessEvent::AccountLocked,
+        AccessEvent::AccountUnlocked,
+        AccessEvent::AccountDeleted,
+        AccessEvent::RoleChanged,
+        AccessEvent::PasswordChanged,
+        AccessEvent::PasswordReset,
+        AccessEvent::SessionsEnded,
+        AccessEvent::TokenCreated,
+        AccessEvent::TokenDeleted,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AccessEvent::Login => "login",
+            AccessEvent::LoginFailed => "login_failed",
+            AccessEvent::LoginBlocked => "login_blocked",
+            AccessEvent::Logout => "logout",
+            AccessEvent::Setup => "setup",
+            AccessEvent::SetupFailed => "setup_failed",
+            AccessEvent::AccountCreated => "account_created",
+            AccessEvent::AccountLocked => "account_locked",
+            AccessEvent::AccountUnlocked => "account_unlocked",
+            AccessEvent::AccountDeleted => "account_deleted",
+            AccessEvent::RoleChanged => "role_changed",
+            AccessEvent::PasswordChanged => "password_changed",
+            AccessEvent::PasswordReset => "password_reset",
+            AccessEvent::SessionsEnded => "sessions_ended",
+            AccessEvent::TokenCreated => "token_created",
+            AccessEvent::TokenDeleted => "token_deleted",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.as_str() == value)
+    }
+
+    /// Refused attempts; everything else is a completed action.
+    pub fn is_failure(self) -> bool {
+        matches!(self, AccessEvent::LoginFailed | AccessEvent::LoginBlocked | AccessEvent::SetupFailed)
+    }
+}
+
+/// One entry of the access log.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccessLogEntry {
+    pub id: i64,
+    pub at: i64,
+    pub event: AccessEvent,
+    /// Account concerned; for failed sign-ins the name that was tried.
+    pub username: String,
+    /// Account that acted on someone else (administration), if any.
+    pub actor: Option<String>,
+    pub client: String,
+    /// Event details, e.g. the new role or the name of a token.
+    pub detail: String,
+}
+
+/// Filter of the access log. Dates are `YYYY-MM-DD` (UTC), both inclusive.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AccessLogQuery {
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub event: Option<AccessEvent>,
+    /// Only entries older than this id, for loading further pages.
+    #[serde(default)]
+    pub before_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AccessLogPage {
+    pub entries: Vec<AccessLogEntry>,
+    /// Further, older entries match the filter.
+    pub more: bool,
+}
+
+/// Overview for the system page of the administration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SystemInfo {
+    pub version: String,
+    pub storage: StorageStatus,
+    pub database_ok: bool,
+    pub schema_version: i32,
+    pub postgres_version: String,
+    /// Size of the database in bytes, if the account may read it.
+    pub database_size: Option<i64>,
+    /// Disk usage of the planning repository clone in bytes.
+    pub repo_size: u64,
+    pub accounts: u32,
+    pub active_sessions: u32,
+    pub log_entries: i64,
+    pub log_retention_days: u32,
+}
+
+/// Unix time of the start of a `YYYY-MM-DD` day (UTC).
+pub fn date_to_epoch(date: &str) -> Option<i64> {
+    let mut parts = date.trim().splitn(3, '-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || !(1970..=9999).contains(&year) {
+        return None;
+    }
+    // Days from civil (H. Hinnant).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some((era * 146_097 + doe - 719_468) * 86_400)
 }
 
 /// State of the Git storage shown in the interface.
@@ -453,4 +619,49 @@ pub struct ProjectContext {
     pub head: String,
     /// Scope, open cards and recent decisions as one Markdown document.
     pub markdown: String,
+}
+
+/// A Unix time as ISO 8601 in UTC, e.g. `2026-12-13T14:05:00Z`.
+pub fn format_iso(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let rest = secs.rem_euclid(86_400);
+    // Civil from days (H. Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rest / 3600, (rest % 3600) / 60, rest % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates() {
+        assert_eq!(date_to_epoch("1970-01-01"), Some(0));
+        assert_eq!(date_to_epoch("2000-02-29"), Some(951_782_400));
+        assert_eq!(date_to_epoch("2026-12-13"), Some(1_797_120_000));
+        assert_eq!(date_to_epoch("2026-13-01"), None);
+        assert_eq!(date_to_epoch("gestern"), None);
+        assert_eq!(date_to_epoch(""), None);
+        assert_eq!(format_iso(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_iso(1_797_170_707), "2026-12-13T14:05:07Z");
+        assert_eq!(format_iso(951_782_400), "2000-02-29T00:00:00Z");
+    }
+
+    #[test]
+    fn access_events() {
+        for event in AccessEvent::ALL {
+            assert_eq!(AccessEvent::parse(event.as_str()), Some(event));
+        }
+        assert!(AccessEvent::LoginFailed.is_failure());
+        assert!(!AccessEvent::Login.is_failure());
+        assert_eq!(serde_json::to_string(&AccessEvent::RoleChanged).unwrap(), "\"role_changed\"");
+    }
 }

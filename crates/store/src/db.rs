@@ -1,11 +1,13 @@
-//! PostgreSQL database for accounts, sessions, API tokens and drafts.
+//! PostgreSQL database for accounts, sessions, API tokens, drafts, the access
+//! log and a few settings.
 //!
 //! Plans never live here: the database only holds application state that
 //! does not belong into the planning repository.
 
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
 use scopeboard_core::model::{
-    AccountSummary, ApiTokenSummary, ChangeSource, DraftStatus, DraftSummary, FieldConflict, Role, UserInfo,
+    AccessEvent, AccessLogEntry, AccountSummary, ApiTokenSummary, ChangeSource, DraftStatus, DraftSummary, FieldConflict, Role,
+    SessionInfo, UserInfo,
 };
 use tokio_postgres::{NoTls, Row};
 
@@ -85,7 +87,28 @@ const MIGRATIONS: &[&str] = &[
     CREATE INDEX drafts_status_idx ON drafts (status);",
     // 2: preferred interface language per account
     "ALTER TABLE users ADD COLUMN language TEXT CHECK (language IN ('de', 'en'));",
+    // 3: session details, access log, settings. The log keeps usernames as
+    // text so that its entries outlive deleted accounts.
+    "ALTER TABLE sessions ADD COLUMN id BIGINT GENERATED ALWAYS AS IDENTITY;
+    CREATE UNIQUE INDEX sessions_id_key ON sessions (id);
+    ALTER TABLE sessions ADD COLUMN client TEXT NOT NULL DEFAULT '';
+    ALTER TABLE sessions ADD COLUMN user_agent TEXT NOT NULL DEFAULT '';
+    CREATE TABLE access_log (
+        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        event TEXT NOT NULL,
+        username TEXT NOT NULL DEFAULT '',
+        actor TEXT,
+        client TEXT NOT NULL DEFAULT '',
+        detail TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX access_log_at_idx ON access_log (at);
+    CREATE INDEX access_log_user_idx ON access_log (lower(username), id);
+    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
 ];
+
+/// Number of the newest migration.
+pub const SCHEMA_VERSION: i32 = MIGRATIONS.len() as i32;
 
 /// Arbitrary but fixed key for the migration advisory lock.
 const MIGRATION_LOCK: i64 = 0x5c09_eb0a_7d00_0001;
@@ -279,7 +302,9 @@ impl Db {
 
     pub async fn list_users(&self) -> Result<Vec<AccountSummary>, DbError> {
         let sql = format!(
-            "SELECT id, username, display_name, email, role, disabled, {} AS created, {} AS last_login FROM users ORDER BY lower(username)",
+            "SELECT id, username, display_name, email, role, disabled, {} AS created, {} AS last_login,
+                    (SELECT COUNT(*) FROM sessions s WHERE s.user_id = users.id AND s.expires_at > now()) AS active_sessions
+             FROM users ORDER BY lower(username)",
             epoch("created_at"),
             epoch("last_login_at")
         );
@@ -298,6 +323,7 @@ impl Db {
                 disabled: r.get("disabled"),
                 created_at: r.get("created"),
                 last_login_at: r.get("last_login"),
+                active_sessions: r.get::<_, i64>("active_sessions") as u32,
             })
             .collect())
     }
@@ -346,16 +372,68 @@ impl Db {
 
     // ---- sessions ----------------------------------------------------------
 
-    pub async fn create_session(&self, token_hash: String, user_id: i64, ttl_secs: i64) -> Result<(), DbError> {
+    pub async fn create_session(
+        &self,
+        token_hash: String,
+        user_id: i64,
+        ttl_secs: i64,
+        client_address: String,
+        user_agent: String,
+    ) -> Result<(), DbError> {
         let client = self.client().await?;
         client.execute("DELETE FROM sessions WHERE expires_at < now()", &[]).await?;
         client
             .execute(
-                "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + make_interval(secs => $3::bigint))",
-                &[&token_hash, &user_id, &ttl_secs],
+                "INSERT INTO sessions (token_hash, user_id, expires_at, client, user_agent)
+                 VALUES ($1, $2, now() + make_interval(secs => $3::bigint), $4, $5)",
+                &[&token_hash, &user_id, &ttl_secs, &client_address, &user_agent],
             )
             .await?;
         Ok(())
+    }
+
+    /// Sessions of an account that have not expired, newest activity first.
+    /// `current` marks the session with this token hash.
+    pub async fn list_sessions(&self, user_id: i64, current: Option<String>) -> Result<Vec<SessionInfo>, DbError> {
+        let sql = format!(
+            "SELECT id, client, user_agent, token_hash IS NOT DISTINCT FROM $2 AS current,
+                    {} AS created, {} AS seen, {} AS expires
+             FROM sessions WHERE user_id = $1 AND expires_at > now() ORDER BY last_seen_at DESC",
+            epoch("created_at"),
+            epoch("last_seen_at"),
+            epoch("expires_at")
+        );
+        Ok(self
+            .client()
+            .await?
+            .query(&sql, &[&user_id, &current])
+            .await?
+            .iter()
+            .map(|r| SessionInfo {
+                id: r.get("id"),
+                created_at: r.get("created"),
+                last_seen_at: r.get("seen"),
+                expires_at: r.get("expires"),
+                client: r.get("client"),
+                user_agent: r.get("user_agent"),
+                current: r.get("current"),
+            })
+            .collect())
+    }
+
+    /// Ends one session of an account. Returns whether it existed.
+    pub async fn delete_session_of(&self, user_id: i64, id: i64) -> Result<bool, DbError> {
+        Ok(self.client().await?.execute("DELETE FROM sessions WHERE user_id = $1 AND id = $2", &[&user_id, &id]).await? > 0)
+    }
+
+    pub async fn count_active_sessions(&self) -> Result<u32, DbError> {
+        let count: i64 =
+            self.client().await?.query_one("SELECT COUNT(*) FROM sessions WHERE expires_at > now()", &[]).await?.get(0);
+        Ok(count as u32)
+    }
+
+    pub async fn delete_expired_sessions(&self) -> Result<u64, DbError> {
+        Ok(self.client().await?.execute("DELETE FROM sessions WHERE expires_at < now()", &[]).await?)
     }
 
     /// User of a valid session.
@@ -372,17 +450,26 @@ impl Db {
         Ok(row.as_ref().map(user_info))
     }
 
-    pub async fn delete_session(&self, token_hash: String) -> Result<(), DbError> {
-        self.client().await?.execute("DELETE FROM sessions WHERE token_hash = $1", &[&token_hash]).await?;
-        Ok(())
+    /// Ends a session and returns the username it belonged to.
+    pub async fn delete_session(&self, token_hash: String) -> Result<Option<String>, DbError> {
+        let row = self
+            .client()
+            .await?
+            .query_opt(
+                "DELETE FROM sessions s USING users u WHERE s.token_hash = $1 AND u.id = s.user_id RETURNING u.username",
+                &[&token_hash],
+            )
+            .await?;
+        Ok(row.map(|r| r.get(0)))
     }
 
-    pub async fn delete_sessions_of(&self, user_id: i64, except: Option<String>) -> Result<(), DbError> {
-        self.client()
+    /// Ends all sessions of an account except the given one; returns how many.
+    pub async fn delete_sessions_of(&self, user_id: i64, except: Option<String>) -> Result<u64, DbError> {
+        Ok(self
+            .client()
             .await?
             .execute("DELETE FROM sessions WHERE user_id = $1 AND token_hash IS DISTINCT FROM $2", &[&user_id, &except])
-            .await?;
-        Ok(())
+            .await?)
     }
 
     // ---- API tokens --------------------------------------------------------
@@ -435,8 +522,116 @@ impl Db {
             .collect())
     }
 
-    pub async fn delete_api_token(&self, user_id: i64, id: i64) -> Result<bool, DbError> {
-        Ok(self.client().await?.execute("DELETE FROM api_tokens WHERE id = $1 AND user_id = $2", &[&id, &user_id]).await? > 0)
+    /// Deletes a token of an account and returns its name.
+    pub async fn delete_api_token(&self, user_id: i64, id: i64) -> Result<Option<String>, DbError> {
+        let row = self
+            .client()
+            .await?
+            .query_opt("DELETE FROM api_tokens WHERE id = $1 AND user_id = $2 RETURNING name", &[&id, &user_id])
+            .await?;
+        Ok(row.map(|r| r.get(0)))
+    }
+
+    // ---- access log --------------------------------------------------------
+
+    pub async fn log_access(
+        &self,
+        event: AccessEvent,
+        username: &str,
+        actor: Option<&str>,
+        client: &str,
+        detail: &str,
+    ) -> Result<(), DbError> {
+        self.client()
+            .await?
+            .execute(
+                "INSERT INTO access_log (event, username, actor, client, detail) VALUES ($1, $2, $3, $4, $5)",
+                &[&event.as_str(), &username, &actor, &client, &detail],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Log entries, newest first. `from` and `until` are Unix seconds
+    /// (`until` exclusive). Unknown event names in old rows are skipped.
+    pub async fn access_log(
+        &self,
+        from: Option<i64>,
+        until: Option<i64>,
+        username: Option<String>,
+        event: Option<AccessEvent>,
+        before_id: Option<i64>,
+        limit: i64,
+    ) -> Result<Vec<AccessLogEntry>, DbError> {
+        let event = event.map(AccessEvent::as_str);
+        let sql = format!(
+            "SELECT id, {} AS at, event, username, actor, client, detail FROM access_log
+             WHERE ($1::bigint IS NULL OR at >= to_timestamp($1::bigint))
+               AND ($2::bigint IS NULL OR at < to_timestamp($2::bigint))
+               AND ($3::text IS NULL OR lower(username) = lower($3) OR lower(actor) = lower($3))
+               AND ($4::text IS NULL OR event = $4)
+               AND ($5::bigint IS NULL OR id < $5)
+             ORDER BY id DESC LIMIT $6",
+            epoch("at")
+        );
+        let rows = self.client().await?.query(&sql, &[&from, &until, &username, &event, &before_id, &limit]).await?;
+        Ok(rows
+            .iter()
+            .filter_map(|r| {
+                Some(AccessLogEntry {
+                    id: r.get("id"),
+                    at: r.get("at"),
+                    event: AccessEvent::parse(r.get("event"))?,
+                    username: r.get("username"),
+                    actor: r.get("actor"),
+                    client: r.get("client"),
+                    detail: r.get("detail"),
+                })
+            })
+            .collect())
+    }
+
+    pub async fn count_access_log(&self) -> Result<i64, DbError> {
+        Ok(self.client().await?.query_one("SELECT COUNT(*) FROM access_log", &[]).await?.get(0))
+    }
+
+    /// Deletes log entries older than the given number of days.
+    pub async fn prune_access_log(&self, days: u32) -> Result<u64, DbError> {
+        let days = i32::try_from(days).unwrap_or(i32::MAX);
+        Ok(self.client().await?.execute("DELETE FROM access_log WHERE at < now() - make_interval(days => $1)", &[&days]).await?)
+    }
+
+    // ---- settings ----------------------------------------------------------
+
+    pub async fn setting(&self, key: &str) -> Result<Option<String>, DbError> {
+        Ok(self.client().await?.query_opt("SELECT value FROM settings WHERE key = $1", &[&key]).await?.map(|r| r.get(0)))
+    }
+
+    pub async fn set_setting(&self, key: &str, value: &str) -> Result<(), DbError> {
+        self.client()
+            .await?
+            .execute(
+                "INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                &[&key, &value],
+            )
+            .await?;
+        Ok(())
+    }
+
+    // ---- system ------------------------------------------------------------
+
+    /// Applied schema version and PostgreSQL server version.
+    pub async fn versions(&self) -> Result<(i32, String), DbError> {
+        let client = self.client().await?;
+        let schema: i32 = client.query_one("SELECT COALESCE(MAX(version), 0) FROM schema_migrations", &[]).await?.get(0);
+        let server: String = client.query_one("SHOW server_version", &[]).await?.get(0);
+        Ok((schema, server))
+    }
+
+    /// Size of the database in bytes; `None` without the right to read it.
+    pub async fn database_size(&self) -> Option<i64> {
+        let client = self.client().await.ok()?;
+        client.query_one("SELECT pg_database_size(current_database())", &[]).await.ok().map(|r| r.get(0))
     }
 
     // ---- drafts ------------------------------------------------------------
@@ -608,16 +803,34 @@ mod tests {
         let duplicate = db.create_user("ANNA".into(), "x".into(), "x".into(), "h".into(), Role::Viewer).await;
         assert!(duplicate.unwrap_err().is_unique_violation());
 
-        db.create_session("s1".into(), id, 3600).await.unwrap();
+        db.create_session("s1".into(), id, 3600, "10.0.0.1".into(), "Firefox".into()).await.unwrap();
         assert_eq!(db.session_user("s1".into()).await.unwrap().unwrap().username, "Anna");
-        db.create_session("s0".into(), id, -1).await.unwrap();
+        db.create_session("s0".into(), id, -1, String::new(), String::new()).await.unwrap();
         assert!(db.session_user("s0".into()).await.unwrap().is_none());
+        db.create_session("s2".into(), id, 3600, "10.0.0.2".into(), String::new()).await.unwrap();
+        let sessions = db.list_sessions(id, Some("s1".into())).await.unwrap();
+        assert_eq!(sessions.len(), 2, "expired sessions are not listed");
+        let own = sessions.iter().find(|s| s.current).unwrap();
+        assert_eq!((own.client.as_str(), own.user_agent.as_str()), ("10.0.0.1", "Firefox"));
+        assert_eq!(db.list_users().await.unwrap()[0].active_sessions, 2);
+        let other = sessions.iter().find(|s| !s.current).unwrap().id;
+        assert!(db.delete_session_of(id, other).await.unwrap());
+        assert!(!db.delete_session_of(id + 1, own.id).await.unwrap(), "only sessions of the given account");
+        assert_eq!(db.count_active_sessions().await.unwrap(), 1);
+        db.create_session("s3".into(), id, 3600, String::new(), String::new()).await.unwrap();
+        assert_eq!(db.delete_sessions_of(id, Some("s1".into())).await.unwrap(), 1);
+        assert_eq!(db.delete_session("s1".into()).await.unwrap().as_deref(), Some("Anna"));
+        db.create_session("s1".into(), id, 3600, String::new(), String::new()).await.unwrap();
 
         db.create_api_token(id, "cli".into(), "sbt_abcd".into(), "t1".into()).await.unwrap();
         assert!(db.api_token_user("t1".into()).await.unwrap().is_some());
         let tokens = db.list_api_tokens(id).await.unwrap();
         assert_eq!(tokens.len(), 1);
         assert!(tokens[0].last_used_at.is_some());
+        db.create_api_token(id, "alt".into(), "sbt_efgh".into(), "t2".into()).await.unwrap();
+        let old = db.list_api_tokens(id).await.unwrap().into_iter().find(|t| t.name == "alt").unwrap().id;
+        assert_eq!(db.delete_api_token(id, old).await.unwrap().as_deref(), Some("alt"));
+        assert_eq!(db.delete_api_token(id, old).await.unwrap(), None);
 
         db.update_user(id, "Anna".into(), "anna@x".into(), Role::Admin, true).await.unwrap();
         assert!(db.session_user("s1".into()).await.unwrap().is_none());
@@ -648,5 +861,47 @@ mod tests {
         assert_eq!(db.draft(draft).await.unwrap().unwrap().summary.conflicts, vec![conflict]);
         db.delete_draft(draft).await.unwrap();
         assert!(db.draft(draft).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn access_log_and_settings() {
+        let Some(db) = test_db().await else {
+            eprintln!("SCOPEBOARD_TEST_DATABASE_URL nicht gesetzt, Test übersprungen");
+            return;
+        };
+        db.log_access(AccessEvent::LoginFailed, "Mallory", None, "10.0.0.9", "unknown_account").await.unwrap();
+        db.log_access(AccessEvent::Login, "anna", None, "10.0.0.1", "").await.unwrap();
+        db.log_access(AccessEvent::RoleChanged, "bert", Some("Anna"), "10.0.0.1", "editor → admin").await.unwrap();
+        assert_eq!(db.count_access_log().await.unwrap(), 3);
+
+        let all = db.access_log(None, None, None, None, None, 10).await.unwrap();
+        assert_eq!(
+            all.iter().map(|e| e.event).collect::<Vec<_>>(),
+            vec![AccessEvent::RoleChanged, AccessEvent::Login, AccessEvent::LoginFailed]
+        );
+        // The account filter matches the account concerned and the actor, case-insensitively.
+        let anna = db.access_log(None, None, Some("ANNA".into()), None, None, 10).await.unwrap();
+        assert_eq!(anna.len(), 2);
+        let failed = db.access_log(None, None, None, Some(AccessEvent::LoginFailed), None, 10).await.unwrap();
+        assert_eq!(failed[0].username, "Mallory");
+        assert_eq!(failed[0].detail, "unknown_account");
+        // Paging and time range.
+        let older = db.access_log(None, None, None, None, Some(all[0].id), 1).await.unwrap();
+        assert_eq!(older[0].event, AccessEvent::Login);
+        let now = now();
+        assert_eq!(db.access_log(Some(now - 60), Some(now + 60), None, None, None, 10).await.unwrap().len(), 3);
+        assert!(db.access_log(Some(now + 3600), None, None, None, None, 10).await.unwrap().is_empty());
+
+        assert_eq!(db.prune_access_log(1).await.unwrap(), 0, "fresh entries stay");
+        assert_eq!(db.prune_access_log(0).await.unwrap(), 3);
+
+        assert_eq!(db.setting("x").await.unwrap(), None);
+        db.set_setting("x", "1").await.unwrap();
+        db.set_setting("x", "2").await.unwrap();
+        assert_eq!(db.setting("x").await.unwrap().as_deref(), Some("2"));
+
+        let (schema, server) = db.versions().await.unwrap();
+        assert_eq!(schema, SCHEMA_VERSION);
+        assert!(!server.is_empty());
     }
 }

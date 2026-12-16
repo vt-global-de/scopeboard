@@ -3,8 +3,10 @@ use leptos::prelude::*;
 use crate::i18n::t;
 use leptos_meta::Title;
 
-use crate::api::{change_password, create_api_token, delete_api_token, error_text, list_api_tokens};
-use crate::components::{ErrorBox, Loading, NoticeBar, use_confirm};
+use crate::api::{
+    change_password, create_api_token, delete_api_token, end_own_sessions, error_text, list_api_tokens, list_own_sessions,
+};
+use crate::components::{ErrorBox, Loading, NoticeBar, SessionTable, use_confirm};
 use crate::util::{Notice, format_time};
 
 #[component]
@@ -15,7 +17,62 @@ pub fn AccountPage() -> impl IntoView {
             <h1>{t("Konto")}</h1>
         </div>
         <PasswordForm />
+        <Sessions />
         <ApiTokens />
+    }
+}
+
+/// Own browser sessions; others can be ended here, e.g. a forgotten device.
+#[component]
+fn Sessions() -> impl IntoView {
+    let version = RwSignal::new(0u32);
+    let sessions = Resource::new(move || version.get(), |_| list_own_sessions());
+    let notice = RwSignal::new(None::<Notice>);
+    let dialog = use_confirm();
+    let end = Action::new(move |id: &Option<i64>| {
+        let id = *id;
+        async move { end_own_sessions(id).await }
+    });
+    Effect::new(move |_| match end.value().get() {
+        Some(Ok(())) => {
+            notice.set(Some(Notice::Ok(t("Sitzung beendet.").into())));
+            version.update(|v| *v += 1);
+        }
+        Some(Err(e)) => notice.set(Some(Notice::Error(error_text(&e)))),
+        None => {}
+    });
+    let on_end = Callback::new(move |id: i64| {
+        dialog.ask(t("Diese Sitzung beenden? Das Gerät wird abgemeldet."), t("Beenden"), move || {
+            end.dispatch(Some(id));
+        });
+    });
+
+    view! {
+        <section class="card">
+            <div class="section-head">
+                <h2>{t("Sitzungen")}</h2>
+                <button
+                    class="small"
+                    on:click=move |_| {
+                        dialog.ask(t("Alle anderen Sitzungen beenden?"), t("Beenden"), move || {
+                            end.dispatch(None);
+                        });
+                    }
+                >
+                    {t("Alle anderen beenden")}
+                </button>
+            </div>
+            <p class="muted">{t("Geräte und Browser, in denen dein Konto gerade angemeldet ist.")}</p>
+            <NoticeBar notice />
+            <Transition fallback=|| view! { <Loading /> }>
+                {move || Suspend::new(async move {
+                    match sessions.await {
+                        Ok(list) => view! { <SessionTable sessions=list on_end /> }.into_any(),
+                        Err(e) => view! { <ErrorBox error=e /> }.into_any(),
+                    }
+                })}
+            </Transition>
+        </section>
     }
 }
 
