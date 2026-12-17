@@ -1,0 +1,32 @@
+name: Bug report
+description: Report a reproducible problem with Scopeboard.
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Scopeboard version
+      description: Check the sidebar or run scopeboard --version.
+    validations:
+      required: true
+  - type: dropdown
+    id: git-mode
+    attributes:
+      label: Git mode
+      options:
+        - Local
+        - Remote
+        - Unknown
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest example that shows the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual behaviour
+      description: Redact secrets and private repository data from logs and screenshots.
+    validations:
+      required: true

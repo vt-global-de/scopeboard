@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Scopeboard documentation
+    url: https://docs-scopeboard.vt-global.de/en/
+    about: Installation, Git modes, usage and API documentation.
+  - name: Setup and usage questions
+    url: https://github.com/vt-global-de/scopeboard/discussions
+    about: Ask about running or using Scopeboard.
+  - name: Security vulnerability
+    url: https://github.com/vt-global-de/scopeboard/security/advisories/new
+    about: Report suspected security vulnerabilities privately.
