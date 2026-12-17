@@ -11,21 +11,21 @@ use crate::util::{Notice, format_time};
 
 #[component]
 pub fn AccountPage() -> impl IntoView {
+    let session_version = RwSignal::new(0u32);
     view! {
         <Title text=t("Konto") />
         <div class="page-head">
             <h1>{t("Konto")}</h1>
         </div>
-        <PasswordForm />
-        <Sessions />
+        <PasswordForm session_version />
+        <Sessions version=session_version />
         <ApiTokens />
     }
 }
 
 /// Own browser sessions; others can be ended here, e.g. a forgotten device.
 #[component]
-fn Sessions() -> impl IntoView {
-    let version = RwSignal::new(0u32);
+fn Sessions(version: RwSignal<u32>) -> impl IntoView {
     let sessions = Resource::new(move || version.get(), |_| list_own_sessions());
     let notice = RwSignal::new(None::<Notice>);
     let dialog = use_confirm();
@@ -77,7 +77,7 @@ fn Sessions() -> impl IntoView {
 }
 
 #[component]
-fn PasswordForm() -> impl IntoView {
+fn PasswordForm(session_version: RwSignal<u32>) -> impl IntoView {
     let current = RwSignal::new(String::new());
     let new = RwSignal::new(String::new());
     let repeat = RwSignal::new(String::new());
@@ -91,6 +91,7 @@ fn PasswordForm() -> impl IntoView {
             current.set(String::new());
             new.set(String::new());
             repeat.set(String::new());
+            session_version.update(|v| *v += 1);
             notice.set(Some(Notice::Ok(t("Passwort geändert. Andere Sitzungen wurden beendet.").into())));
         }
         Some(Err(e)) => notice.set(Some(Notice::Error(error_text(&e)))),

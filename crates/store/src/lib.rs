@@ -57,8 +57,14 @@ pub enum ServiceError {
 
 impl From<DbError> for ServiceError {
     fn from(err: DbError) -> Self {
-        tracing::error!(error = %err, "Datenbankfehler");
-        ServiceError::Storage(err.to_string())
+        match err {
+            DbError::UnknownUser => Self::NotFound(err.to_string()),
+            DbError::LastActiveAdmin => Self::Invalid(err.to_string()),
+            _ => {
+                tracing::error!(error = %err, "Datenbankfehler");
+                Self::Storage(err.to_string())
+            }
+        }
     }
 }
 
@@ -1194,14 +1200,7 @@ impl Scopeboard {
         client: &str,
     ) -> Result<()> {
         Self::require_admin(admin)?;
-        let target = self.db.user_by_id(id).await?.ok_or_else(|| ServiceError::NotFound("Unbekanntes Konto.".into()))?;
-        let loses_admin = target.info.role.is_admin() && !target.disabled && (!role.is_admin() || disabled);
-        if loses_admin && self.db.count_active_admins().await? <= 1 {
-            return Err(ServiceError::Invalid("Das letzte aktive Admin-Konto muss erhalten bleiben.".into()));
-        }
-        let display_name = display_name.trim();
-        let display_name = if display_name.is_empty() { target.info.username.as_str() } else { display_name };
-        self.db.update_user(id, display_name.to_string(), email.trim().to_string(), role, disabled).await?;
+        let target = self.db.update_user(id, display_name.trim().to_string(), email.trim().to_string(), role, disabled).await?;
         let (name, actor) = (target.info.username.as_str(), Some(admin.username.as_str()));
         if target.info.role != role {
             let detail = format!("{} → {}", target.info.role.as_str(), role.as_str());
@@ -1233,11 +1232,7 @@ impl Scopeboard {
         if admin.id == id {
             return Err(ServiceError::Invalid("Das eigene Konto kann nicht gelöscht werden.".into()));
         }
-        let target = self.db.user_by_id(id).await?.ok_or_else(|| ServiceError::NotFound("Unbekanntes Konto.".into()))?;
-        if target.info.role.is_admin() && !target.disabled && self.db.count_active_admins().await? <= 1 {
-            return Err(ServiceError::Invalid("Das letzte aktive Admin-Konto muss erhalten bleiben.".into()));
-        }
-        self.db.delete_user(id).await?;
+        let target = self.db.delete_user(id).await?;
         self.audit(AccessEvent::AccountDeleted, &target.info.username, Some(&admin.username), client, "").await;
         Ok(())
     }

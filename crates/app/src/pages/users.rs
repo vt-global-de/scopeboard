@@ -126,6 +126,7 @@ fn UserRow(
     let disabled = RwSignal::new(user.disabled);
     let username = StoredValue::new(user.username.clone());
     let session_count = RwSignal::new(user.active_sessions);
+    let session_version = RwSignal::new(0u32);
     let sessions_open = RwSignal::new(false);
 
     let save = Action::new(move |_: &()| {
@@ -152,6 +153,8 @@ fn UserRow(
             new_password.set(String::new());
             repeat_password.set(String::new());
             resetting.set(false);
+            session_count.set(0);
+            session_version.update(|v| *v += 1);
             notice.set(Some(Notice::Ok(tf("Passwort von `{0}` gesetzt, Sitzungen beendet.", &[&username.get_value()]))))
         }
         Some(Err(e)) => notice.set(Some(Notice::Error(error_text(&e)))),
@@ -206,7 +209,7 @@ fn UserRow(
         <Show when=move || sessions_open.get()>
             <tr class="reset-row">
                 <td colspan="8">
-                    <UserSessions id username=username.get_value() count=session_count notice />
+                    <UserSessions id username=username.get_value() count=session_count version=session_version notice />
                 </td>
             </tr>
         </Show>
@@ -277,8 +280,13 @@ mod tests {
 
 /// Sessions of one account, opened from its row.
 #[component]
-fn UserSessions(id: i64, username: String, count: RwSignal<u32>, notice: RwSignal<Option<Notice>>) -> impl IntoView {
-    let version = RwSignal::new(0u32);
+fn UserSessions(
+    id: i64,
+    username: String,
+    count: RwSignal<u32>,
+    version: RwSignal<u32>,
+    notice: RwSignal<Option<Notice>>,
+) -> impl IntoView {
     let sessions = Resource::new(move || version.get(), move |_| list_user_sessions(id));
     let username = StoredValue::new(username);
     let dialog = use_confirm();

@@ -4,7 +4,7 @@
 //! Plans never live here: the database only holds application state that
 //! does not belong into the planning repository.
 
-use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod};
+use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod, Transaction};
 use scopeboard_core::model::{
     AccessEvent, AccessLogEntry, AccountSummary, ApiTokenSummary, ChangeSource, DraftStatus, DraftSummary, FieldConflict, Role,
     SessionInfo, UserInfo,
@@ -21,6 +21,10 @@ pub enum DbError {
     Pool(String),
     #[error("Datenbankfehler: {0}")]
     Other(String),
+    #[error("Unbekanntes Konto.")]
+    UnknownUser,
+    #[error("Das letzte aktive Admin-Konto muss erhalten bleiben.")]
+    LastActiveAdmin,
 }
 
 impl DbError {
@@ -113,6 +117,7 @@ pub const SCHEMA_VERSION: i32 = MIGRATIONS.len() as i32;
 /// Arbitrary but fixed key for the migration advisory lock.
 const MIGRATION_LOCK: i64 = 0x5c09_eb0a_7d00_0001;
 const SETUP_LOCK: i64 = 0x5c09_eb0a_7d00_0002;
+const USER_ADMIN_LOCK: i64 = 0x5c09_eb0a_7d00_0003;
 
 pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or_default()
@@ -245,8 +250,19 @@ impl Db {
         Ok(self.client().await?.query_one("SELECT COUNT(*) FROM users", &[]).await?.get(0))
     }
 
-    pub async fn count_active_admins(&self) -> Result<i64, DbError> {
-        Ok(self.client().await?.query_one("SELECT COUNT(*) FROM users WHERE role = 'admin' AND NOT disabled", &[]).await?.get(0))
+    async fn user_for_change(tx: &Transaction<'_>, id: i64, removes_admin: bool) -> Result<StoredUser, DbError> {
+        // Check and change under the same lock, including across server processes.
+        tx.execute("SELECT pg_advisory_xact_lock($1)", &[&USER_ADMIN_LOCK]).await?;
+        let sql = format!("SELECT {USER_COLUMNS} FROM users WHERE id = $1");
+        let row = tx.query_opt(&sql, &[&id]).await?.ok_or(DbError::UnknownUser)?;
+        let user = stored_user(&row);
+        if removes_admin && user.info.role.is_admin() && !user.disabled {
+            let count: i64 = tx.query_one("SELECT COUNT(*) FROM users WHERE role = 'admin' AND NOT disabled", &[]).await?.get(0);
+            if count <= 1 {
+                return Err(DbError::LastActiveAdmin);
+            }
+        }
+        Ok(user)
     }
 
     pub async fn create_user(
@@ -335,19 +351,21 @@ impl Db {
         email: String,
         role: Role,
         disabled: bool,
-    ) -> Result<(), DbError> {
+    ) -> Result<StoredUser, DbError> {
         let mut client = self.client().await?;
         let tx = client.transaction().await?;
+        let user = Self::user_for_change(&tx, id, !role.is_admin() || disabled).await?;
+        let display_name = if display_name.is_empty() { &user.info.username } else { &display_name };
         tx.execute(
             "UPDATE users SET display_name = $2, email = $3, role = $4, disabled = $5 WHERE id = $1",
-            &[&id, &display_name, &email, &role.as_str(), &disabled],
+            &[&id, display_name, &email, &role.as_str(), &disabled],
         )
         .await?;
         if disabled {
             tx.execute("DELETE FROM sessions WHERE user_id = $1", &[&id]).await?;
         }
         tx.commit().await?;
-        Ok(())
+        Ok(user)
     }
 
     pub async fn set_password(&self, id: i64, password_hash: String) -> Result<(), DbError> {
@@ -360,9 +378,13 @@ impl Db {
         Ok(())
     }
 
-    pub async fn delete_user(&self, id: i64) -> Result<(), DbError> {
-        self.client().await?.execute("DELETE FROM users WHERE id = $1", &[&id]).await?;
-        Ok(())
+    pub async fn delete_user(&self, id: i64) -> Result<StoredUser, DbError> {
+        let mut client = self.client().await?;
+        let tx = client.transaction().await?;
+        let user = Self::user_for_change(&tx, id, true).await?;
+        tx.execute("DELETE FROM users WHERE id = $1", &[&id]).await?;
+        tx.commit().await?;
+        Ok(user)
     }
 
     pub async fn touch_login(&self, id: i64) -> Result<(), DbError> {
@@ -797,7 +819,6 @@ mod tests {
         };
         let id = db.create_user("Anna".into(), "Anna A.".into(), "anna@x".into(), "hash".into(), Role::Admin).await.unwrap();
         assert_eq!(db.count_users().await.unwrap(), 1);
-        assert_eq!(db.count_active_admins().await.unwrap(), 1);
         // Usernames are case-insensitive.
         assert!(db.user_by_name("anna".into()).await.unwrap().is_some());
         let duplicate = db.create_user("ANNA".into(), "x".into(), "x".into(), "h".into(), Role::Viewer).await;
@@ -832,10 +853,10 @@ mod tests {
         assert_eq!(db.delete_api_token(id, old).await.unwrap().as_deref(), Some("alt"));
         assert_eq!(db.delete_api_token(id, old).await.unwrap(), None);
 
+        db.create_user("Zoe".into(), "Zoe".into(), String::new(), "hash".into(), Role::Admin).await.unwrap();
         db.update_user(id, "Anna".into(), "anna@x".into(), Role::Admin, true).await.unwrap();
         assert!(db.session_user("s1".into()).await.unwrap().is_none());
         assert!(db.api_token_user("t1".into()).await.unwrap().is_none());
-        assert_eq!(db.count_active_admins().await.unwrap(), 0);
         let users = db.list_users().await.unwrap();
         assert!(users[0].disabled);
         assert!(users[0].created_at > 0);
@@ -861,6 +882,20 @@ mod tests {
         assert_eq!(db.draft(draft).await.unwrap().unwrap().summary.conflicts, vec![conflict]);
         db.delete_draft(draft).await.unwrap();
         assert!(db.draft(draft).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn concurrent_admin_changes_preserve_an_active_admin() {
+        let Some(db) = test_db().await else { return };
+        let anna = db.create_user("Anna".into(), "Anna".into(), String::new(), "hash".into(), Role::Admin).await.unwrap();
+        let zoe = db.create_user("Zoe".into(), "Zoe".into(), String::new(), "hash".into(), Role::Admin).await.unwrap();
+
+        let (disable, delete) =
+            tokio::join!(db.update_user(anna, "Anna".into(), String::new(), Role::Admin, true), db.delete_user(zoe));
+
+        assert!(matches!((disable, delete), (Ok(_), Err(DbError::LastActiveAdmin)) | (Err(DbError::LastActiveAdmin), Ok(_))));
+        let active_admins = db.list_users().await.unwrap().into_iter().filter(|user| user.role.is_admin() && !user.disabled);
+        assert_eq!(active_admins.count(), 1);
     }
 
     #[tokio::test]
