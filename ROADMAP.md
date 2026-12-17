@@ -13,10 +13,10 @@ CHANGELOG eines Releases steht.
 
 - 0.x-Versionen werden in GitLab getaggt (`v0.x.y`) und als Image veröffentlicht. Sie
   laufen intern in dev und bei Bedarf in test.
-- Auf GitHub erscheint Scopeboard mit 1.0.0, dann aber mit der vollständigen Historie:
-  alle Commits seit 0.1.0 mit ihren echten Daten, alle Tags ab `v0.1.0` und je Version
-  ein Release mit den Notizen aus dem CHANGELOG und dem ursprünglichen Datum. Vorher
-  geht nichts online.
+- Die erste öffentliche GitHub-Version ist für 0.4.0 vorgesehen. Sie übernimmt die
+  aufbereitete Historie seit 0.1.0 mit den ursprünglichen Commit-Daten und je Version
+  einem Tag und Release. Für 0.3.0 wird der Entwicklungsstand vor Einführung der
+  Administration nachträglich als eigener Versionsstand bereitgestellt.
 - Damit das sauber aufgeht, bekommt jede Version einen eigenen Release-Commit (Version in
   `Cargo.toml`, CHANGELOG, Roadmap) mit Tag in GitLab. Neue Commits enthalten keine
   internen Hostnamen, Zugangsdaten oder personenbezogenen Daten.
@@ -150,10 +150,9 @@ Ziel: alles, was 1.0.0 verspricht, ist festgelegt und erprobt.
     Aufbereiten korrigieren oder den Tag trotzdem setzen und es im Release vermerken.
   - Release-Notizen je Version aus dem CHANGELOG mit Originaldatum vorbereiten.
 
-## 1.0.0 — Erste öffentliche Version
+## 1.0.0 — Stabiles Dateiformat und stabile API
 
-- Veröffentlichung auf GitHub mit stabilem Dateiformat v1 und REST-API v1, in einem
-  Schritt mit vollständiger Historie, allen Tags und Releases ab 0.1.0.
+- GitHub-Release mit stabilem Dateiformat v1 und REST-API v1.
 - Ab hier gilt Semantic Versioning für Dateiformat, API und Konfiguration.
 
 ## Nach 1.0.0 (Ideen)

@@ -4,6 +4,8 @@ Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
 
 ## Unreleased
 
+## 0.4.0
+
 ### Neu
 
 - Administration mit drei Seiten: *Konten*, *Zugriffsprotokoll* und *System*, erreichbar
@@ -24,6 +26,28 @@ Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
   offene Entwürfe, Speicherbelegung des Planungs-Repos, Datenbankstatus, PostgreSQL-
   und Schema-Version, Datenbankgröße, Anzahl Konten, Sitzungen und Protokolleinträge.
 
+### Betrieb
+
+- Das Runtime-Image spielt Debian-Sicherheitsupdates bei jedem Build des Tages neu ein:
+  Der Image-Build holt die Basis-Images frisch (`--pull`) und umgeht den Layer-Cache für
+  `apt-get upgrade` mit einem täglichen Build-Argument. Vorher lieferte der dauerhafte
+  Build-Cache veraltete Pakete aus (Trivy: CVE-2026-150246 in `passwd`/`login.defs`).
+- Datenbank-Migration 3: Sitzungen erhalten ID, Client-Adresse und Browser; neue
+  Tabellen `access_log` und `settings`. Bestehende Sitzungen bleiben gültig.
+
+### Behoben
+
+- Die Sitzungslisten im Konto und in der Administration aktualisieren sich nach einem
+  Passwortwechsel.
+- Parallele Kontoänderungen können das letzte aktive Admin-Konto nicht gleichzeitig
+  sperren, herabstufen oder löschen.
+
+## 0.3.0
+
+Historischer Entwicklungsstand vom 15. Dezember 2026.
+
+### Neu
+
 - Oberfläche auf Deutsch und Englisch. Der Umschalter sitzt in der Seitenleiste und auf
   der Anmeldeseite. Die Wahl wird pro Konto gespeichert; ohne Wahl gilt die Sprache des
   Browsers (`Accept-Language`). Datumsangaben folgen der Sprache.
@@ -42,13 +66,6 @@ Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
   Browser-Design an.
 
 ### Betrieb
-
-- Das Runtime-Image spielt Debian-Sicherheitsupdates bei jedem Build des Tages neu ein:
-  Der Image-Build holt die Basis-Images frisch (`--pull`) und umgeht den Layer-Cache für
-  `apt-get upgrade` mit einem täglichen Build-Argument. Vorher lieferte der dauerhafte
-  Build-Cache veraltete Pakete aus (Trivy: CVE-2026-150246 in `passwd`/`login.defs`).
-- Datenbank-Migration 3: Sitzungen erhalten ID, Client-Adresse und Browser; neue
-  Tabellen `access_log` und `settings`. Bestehende Sitzungen bleiben gültig.
 
 - Pipeline beschleunigt: Test und Image-Build laufen parallel, der Server wird ohne LTO
   gebaut (das WASM-Bundle bleibt voll optimiert), die doppelte WASM-Prüfung entfällt.
