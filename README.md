@@ -19,6 +19,7 @@
 <p align="center">
   <a href="https://scopeboard.vt-global.de/en/">Website</a> ·
   <a href="https://docs-scopeboard.vt-global.de/en/">Documentation</a> ·
+  <a href="https://github.com/orgs/vt-global-de/packages/container/package/scopeboard">Container package</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="CONTRIBUTING.md">Contributing</a> ·
   <a href="https://github.com/vt-global-de/scopeboard/discussions">Discussions</a>
@@ -61,15 +62,13 @@ projekte/<slug>/
 
 ## Quick start
 
-Requirements are Git, Docker Engine and the Docker Compose plugin. Build the image from the published release.
+Use Docker Engine with the Docker Compose plugin. The published image currently supports `linux/amd64`.
 
 ```sh
-git clone --branch v0.4.0 https://github.com/vt-global-de/scopeboard.git
-cd scopeboard
-docker build -t scopeboard:0.4.0 .
+docker pull ghcr.io/vt-global-de/scopeboard:0.4.0
 ```
 
-Save the example from the [Docker Compose guide](https://docs-scopeboard.vt-global.de/en/getting-started/docker-compose/) as `compose.yaml` in a deployment directory. Create the `.env` file described there and start the services.
+Save the example from the [Docker Compose guide](https://docs-scopeboard.vt-global.de/en/getting-started/docker-compose/) as `compose.yaml` in a deployment directory. Create the `.env` file described there, set `SCOPEBOARD_IMAGE=ghcr.io/vt-global-de/scopeboard:0.4.0` and start the services.
 
 ```sh
 docker compose up -d
@@ -77,6 +76,14 @@ docker compose logs scopeboard
 ```
 
 Open [http://localhost:8080](http://localhost:8080/) and use the `setup_code` in the logs to create the first administrator. This example starts with a local planning repository. See the [Git modes guide](https://docs-scopeboard.vt-global.de/en/configuration/git-modes/) to connect a remote and the [reverse proxy guide](https://docs-scopeboard.vt-global.de/en/configuration/reverse-proxy/) to set up HTTPS.
+
+## Build from source
+
+```sh
+git clone --branch v0.4.0 https://github.com/vt-global-de/scopeboard.git
+cd scopeboard
+docker build -t scopeboard:0.4.0 .
+```
 
 ## Development
 
