@@ -1,101 +1,95 @@
-# Scopeboard
+<p align="center">
+  <img src="public/favicon.svg" width="112" height="112" alt="Scopeboard logo">
+</p>
 
-Zentrale Kanban-Übersicht über Projektpläne, die als Markdown in Git liegen. Komplett in
-Rust: Server mit axum, Oberfläche mit Leptos (SSR und Hydration per WebAssembly).
+<h1 align="center">Scopeboard</h1>
 
-## Aufbau
+<p align="center">
+  <strong>A Kanban board for project plans in Git</strong><br>
+  Self-hosted project planning with Markdown, version history and live collaboration.
+</p>
 
-| Crate | Aufgabe |
-| --- | --- |
-| `crates/core` | Datenmodell, Markdown, Board-Logik, Import, Merge |
-| `crates/store` | Git-Arbeitskopie, PostgreSQL, Synchronisation, Konten |
-| `crates/app` | Leptos-Oberfläche und Server-Funktionen |
-| `crates/frontend` | WASM-Einstieg für die Hydration |
-| `crates/server` | Binary `scopeboard`: HTTP, Auth, REST-API, CLI |
+<p align="center">
+  <a href="https://github.com/vt-global-de/scopeboard/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/vt-global-de/scopeboard?style=flat-square"></a>
+  <a href="LICENSE"><img alt="AGPL-3.0-or-later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-58754b?style=flat-square"></a>
+  <img alt="Rust and WebAssembly" src="https://img.shields.io/badge/Rust-WebAssembly-354f48?style=flat-square">
+</p>
 
-Ablage im Planungs-Repo:
+<p align="center">
+  <a href="https://scopeboard.vt-global.de/en/">Website</a> ·
+  <a href="https://docs-scopeboard.vt-global.de/en/">Documentation</a> ·
+  <a href="ROADMAP.md">Roadmap</a> ·
+  <a href="https://github.com/vt-global-de/scopeboard/issues">Issues</a>
+</p>
+
+---
+
+Scopeboard makes Markdown project plans editable as Kanban boards. Move cards through your workflow, update checklists and review previous versions in the browser. Confirmed edits are committed to Git. When simultaneous edits conflict or the remote is unavailable, Scopeboard can keep the changes as a draft for review.
+
+## How it works
+
+```mermaid
+flowchart LR
+    browser["Browser and REST API"] --> app["Scopeboard<br/>Rust · Axum · Leptos"]
+    app --> git["Git planning repository<br/>Project plans · Board settings · Cards"]
+    app --> postgres["PostgreSQL<br/>Accounts · Sessions · Drafts · Index"]
+```
+
+The planning repository can live in a Docker volume or synchronise with a remote over HTTPS. Its directory layout is readable directly in Git.
 
 ```text
-projekte/<slug>/SCOPE.md
-projekte/<slug>/board.yml
-projekte/<slug>/tasks/<ID>.md
+projekte/<slug>/
+├── SCOPE.md
+├── board.yml
+└── tasks/
+    └── <ID>.md
 ```
 
-## Entwicklung
+## What you can do
 
-Voraussetzungen: Rust (siehe `Dockerfile`), Target `wasm32-unknown-unknown`,
-`cargo-leptos` 0.3.13, Docker für PostgreSQL.
-
-```bash
-docker run -d --name scopeboard-dev-pg -p 127.0.0.1:55432:5432 \
-  -e POSTGRES_DB=scopeboard -e POSTGRES_USER=scopeboard -e POSTGRES_PASSWORD=<lokales-passwort> \
-  postgres:17-alpine
-
-export SCOPEBOARD_DATABASE_URL=postgres://scopeboard:<lokales-passwort>@127.0.0.1:55432/scopeboard
-export SCOPEBOARD_GIT_MODE=local SCOPEBOARD_DATA_DIR=$PWD/.data
-cargo leptos watch
-```
-
-Beim ersten Aufruf führt die App auf `/einrichten`; der Einrichtungscode steht im Log
-(`setup_code=…`).
-
-Prüfungen wie in der CI:
-
-```bash
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo clippy -p scopeboard-frontend --target wasm32-unknown-unknown --locked -- -D warnings
-SCOPEBOARD_TEST_DATABASE_URL=postgres://... cargo test --workspace --locked
-```
-
-Ohne `SCOPEBOARD_TEST_DATABASE_URL` werden die Datenbank-Tests übersprungen.
-
-## Konfiguration
-
-| Variable | Bedeutung |
+| Capability | What it provides |
 | --- | --- |
-| `SCOPEBOARD_DATABASE_URL` | PostgreSQL-Verbindung (Pflicht) |
-| `SCOPEBOARD_DATABASE_SCHEMA` | Optionales Schema |
-| `SCOPEBOARD_LISTEN` | Adresse, Standard im Image `0.0.0.0:8080` |
-| `SCOPEBOARD_DATA_DIR` | Arbeitsverzeichnis, im Image `/data` |
-| `SCOPEBOARD_PUBLIC_URL` | Öffentliche URL, für Herkunftsprüfung hinter Proxy |
-| `SCOPEBOARD_TRUST_PROXY_HEADERS` | `X-Forwarded-For` auswerten |
-| `SCOPEBOARD_COOKIE_SECURE` | Cookie nur über HTTPS |
-| `SCOPEBOARD_SESSION_TTL_HOURS` | Gültigkeit einer Sitzung |
-| `SCOPEBOARD_GIT_MODE` | `local` oder `remote` |
-| `SCOPEBOARD_GIT_REMOTE_URL`, `_BRANCH`, `_USERNAME`, `_TOKEN` | Remote-Repo (HTTPS) |
-| `SCOPEBOARD_GIT_COMMITTER_NAME`, `_EMAIL` | Committer der Änderungen |
-| `SCOPEBOARD_GIT_FETCH_INTERVAL_SECS` | Abrufintervall |
-| `SCOPEBOARD_WEBHOOK_SECRET` | Secret für `/api/webhooks/git` |
+| Boards and cards | Drag-and-drop cards, configurable columns, work-in-progress limits and Markdown checklists. |
+| Versioned project plans | Edit the project scope, review a card’s Git history and restore earlier versions. |
+| Concurrent editing | Live updates, field-level merging and drafts for conflicting changes. |
+| Markdown import | Turn checklist items in an existing plan into cards. |
+| API and context export | Use personal tokens to work with projects and cards, or export the whole project as Markdown. |
+| Accounts and administration | Viewer, editor and administrator roles, session management, access log and CSV export. |
+| Interface | English and German, light and dark themes, and a responsive layout. |
 
-Secrets nie committen.
+## Quick start
 
-## Betrieb
-
-```bash
-scopeboard serve                      # Standard
-scopeboard healthcheck [--ready]      # /healthz bzw. /readyz
-scopeboard user add <name> --role admin   # Passwort über stdin
-scopeboard user set-password <name>
-```
-
-`/healthz` meldet, dass der Prozess läuft; `/readyz` erst, wenn Datenbank und
-Git-Arbeitskopie bereit sind.
-
-## REST-API
-
-Authentifizierung per `Authorization: Bearer sbt_…` (Token unter *Konto* anlegen).
-Schreibende Aufrufe brauchen `base_version`; Antworten: `200` gespeichert, `202` als
-Entwurf vorgemerkt, `409` Konflikt.
-
-Wichtige Endpunkte: `/api/v1/me`, `/projects`, `/projects/{slug}/cards`,
-`/projects/{slug}/cards/{id}`, `/projects/{slug}/scope`, `/projects/{slug}/context`,
-`/projects/{slug}/history`, `/drafts`. Für Admins: `/admin/access-log.csv` (Filter
-`from`, `to` als `JJJJ-MM-TT`, `username`, `event`).
-
-## Container
+Requirements are Git, Docker Engine and the Docker Compose plugin. Build the image from the published release.
 
 ```sh
-docker build -t scopeboard:local .
+git clone --branch v0.4.0 https://github.com/vt-global-de/scopeboard.git
+cd scopeboard
+docker build -t scopeboard:0.4.0 .
 ```
 
+Save the example from the [Docker Compose guide](https://docs-scopeboard.vt-global.de/en/getting-started/docker-compose/) as `compose.yaml` in a deployment directory. Create the `.env` file described there and start the services.
+
+```sh
+docker compose up -d
+docker compose logs scopeboard
+```
+
+Open [http://localhost:8080](http://localhost:8080/) and use the `setup_code` in the logs to create the first administrator. This example starts with a local planning repository. See the [Git modes guide](https://docs-scopeboard.vt-global.de/en/configuration/git-modes/) to connect a remote and the [reverse proxy guide](https://docs-scopeboard.vt-global.de/en/configuration/reverse-proxy/) to set up HTTPS.
+
+## Development
+
+The [Dockerfile](Dockerfile) pins the Rust and `cargo-leptos` versions. Install the `wasm32-unknown-unknown` target and run `cargo leptos watch` with `SCOPEBOARD_DATABASE_URL` set to a local PostgreSQL database.
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+Set `SCOPEBOARD_TEST_DATABASE_URL` to a disposable PostgreSQL database to include the integration tests. See the [environment variable reference](https://docs-scopeboard.vt-global.de/en/configuration/environment-variables/) and the [contribution guide](https://docs-scopeboard.vt-global.de/en/contributing/) for details.
+
+## Release notes and license
+
+See [GitHub Releases](https://github.com/vt-global-de/scopeboard/releases) for versioned release notes and [CHANGELOG.md](CHANGELOG.md) for the full change history. The file format and REST API may change before 1.0.
+
+Scopeboard is licensed under the [GNU Affero General Public License, version 3 or later](LICENSE).
