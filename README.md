@@ -27,26 +27,35 @@
 
 ---
 
-Scopeboard makes Markdown project plans editable as Kanban boards. Move cards through your workflow, update checklists and review previous versions in the browser. Confirmed edits are committed to Git. When simultaneous edits conflict or the remote is unavailable, Scopeboard can keep the changes as a draft for review.
+Scopeboard turns versioned Markdown plans into editable Kanban boards. Move cards through your workflow, track checklists and review previous versions in the browser. Confirmed edits are committed to Git. Conflicting edits and changes made while the remote is unavailable can be saved as drafts.
 
-## How it works
+## Quick start
 
-```mermaid
-flowchart LR
-    browser["Browser and REST API"] --> app["Scopeboard<br/>Rust · Axum · Leptos"]
-    app --> git["Git planning repository<br/>Project plans · Board settings · Cards"]
-    app --> postgres["PostgreSQL<br/>Accounts · Sessions · Drafts · Index"]
+Requirements are Git, Docker with the Compose plugin and a `linux/amd64` host. The Compose file pulls the published Scopeboard image and PostgreSQL 17.
+
+```sh
+git clone https://github.com/vt-global-de/scopeboard.git
+cd scopeboard
+cp .env.example .env
 ```
 
-The planning repository can live in a Docker volume or synchronise with a remote over HTTPS. Its directory layout is readable directly in Git.
+Open `.env` and set `POSTGRES_PASSWORD` to a random hexadecimal password, for example one generated with `openssl rand -hex 24`.
 
-```text
-projekte/<slug>/
-├── SCOPE.md
-├── board.yml
-└── tasks/
-    └── <ID>.md
+```sh
+docker compose up -d --wait
+docker compose logs scopeboard
 ```
+
+Open [http://localhost:8080](http://localhost:8080/) and use the `setup_code` in the logs to create the first administrator. Scopeboard starts with a local planning repository. The web port binds to localhost by default. See the [Compose guide](https://docs-scopeboard.vt-global.de/en/getting-started/docker-compose/) and the [HTTPS guide](https://docs-scopeboard.vt-global.de/en/configuration/reverse-proxy/) for deployment options.
+
+## Scopeboard in use
+
+These screenshots show Scopeboard 0.4.0 running with a sample planning repository. Select an image to open it at full size.
+
+| Project board | Card detail |
+| :---: | :---: |
+| [![Scopeboard Kanban board with tasks, labels and a work-in-progress limit](docs/screenshots/project-board.png)](docs/screenshots/project-board.png) | [![Scopeboard card showing a Markdown description and checklist](docs/screenshots/card-detail.png)](docs/screenshots/card-detail.png) |
+| Track work across configurable columns | See the next step and checklist for a task |
 
 ## What you can do
 
@@ -56,49 +65,60 @@ projekte/<slug>/
 | Versioned project plans | Edit the project scope, review a card’s Git history and restore earlier versions. |
 | Concurrent editing | Live updates, field-level merging and drafts for conflicting changes. |
 | Markdown import | Turn checklist items in an existing plan into cards. |
-| API and context export | Use personal tokens to work with projects and cards, or export the whole project as Markdown. |
+| REST API and project context | Use personal tokens to work with projects and cards, or export the project as Markdown. |
 | Accounts and administration | Viewer, editor and administrator roles, session management, access log and CSV export. |
 | Interface | English and German, light and dark themes, and a responsive layout. |
 
-## Quick start
+## Planning in Git
 
-Use Docker Engine with the Docker Compose plugin. The published image currently supports `linux/amd64`.
+A project lives in a directory of plain-text files:
 
-```sh
-docker pull ghcr.io/vt-global-de/scopeboard:0.4.0
+```text
+projekte/website-refresh/
+├── SCOPE.md
+├── board.yml
+└── tasks/
+    └── WEB-1.md
 ```
 
-Save the example from the [Docker Compose guide](https://docs-scopeboard.vt-global.de/en/getting-started/docker-compose/) as `compose.yaml` in a deployment directory. Create the `.env` file described there, set `SCOPEBOARD_IMAGE=ghcr.io/vt-global-de/scopeboard:0.4.0` and start the services.
+`SCOPE.md` holds the project plan. `board.yml` defines the columns and the card prefix. Each task is one Markdown file. The browser can edit these files, and Git keeps the previous versions.
 
-```sh
-docker compose up -d
-docker compose logs scopeboard
+```yaml
+# projekte/website-refresh/board.yml
+name: Website refresh
+key: WEB
+columns:
+  - id: ready
+    name: Ready
+  - id: in_progress
+    name: In progress
+    limit: 2
+  - id: done
+    name: Done
+done: done
 ```
 
-Open [http://localhost:8080](http://localhost:8080/) and use the `setup_code` in the logs to create the first administrator. This example starts with a local planning repository. See the [Git modes guide](https://docs-scopeboard.vt-global.de/en/configuration/git-modes/) to connect a remote and the [reverse proxy guide](https://docs-scopeboard.vt-global.de/en/configuration/reverse-proxy/) to set up HTTPS.
+Use the local volume for a standalone board or [connect an existing HTTPS Git repository](https://docs-scopeboard.vt-global.de/en/configuration/git-modes/) to collaborate on plans outside the app.
 
-## Build from source
+## Architecture
 
-```sh
-git clone --branch v0.4.0 https://github.com/vt-global-de/scopeboard.git
-cd scopeboard
-docker build -t scopeboard:0.4.0 .
+```mermaid
+flowchart LR
+    browser["Browser and REST API"] --> app["Scopeboard<br/>Rust · Axum · Leptos"]
+    app --> git["Git planning repository<br/>Project plans · Board settings · Cards"]
+    app --> postgres["PostgreSQL<br/>Accounts · Sessions · Drafts · Index"]
 ```
 
-## Development
+Git holds project content and its history. PostgreSQL holds accounts, API tokens, sessions, the access log, drafts and the application index. The Compose setup gives each store a separate persistent volume.
 
-The [Dockerfile](Dockerfile) pins the Rust and `cargo-leptos` versions. Install the `wasm32-unknown-unknown` target and run `cargo leptos watch` with `SCOPEBOARD_DATABASE_URL` set to a local PostgreSQL database.
+## Documentation and releases
 
-```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-```
+- [Configuration reference](https://docs-scopeboard.vt-global.de/en/configuration/environment-variables/)
+- [Backup and restore](https://docs-scopeboard.vt-global.de/en/operations/backup/)
+- [REST API](https://docs-scopeboard.vt-global.de/en/reference/rest-api/)
+- [Roadmap](ROADMAP.md)
+- [Releases](https://github.com/vt-global-de/scopeboard/releases) and [Changelog](CHANGELOG.md)
 
-Set `SCOPEBOARD_TEST_DATABASE_URL` to a disposable PostgreSQL database to include the integration tests. See the [environment variable reference](https://docs-scopeboard.vt-global.de/en/configuration/environment-variables/) and the [contribution guide](https://docs-scopeboard.vt-global.de/en/contributing/) for details.
-
-## Release notes and license
-
-See [GitHub Releases](https://github.com/vt-global-de/scopeboard/releases) for versioned release notes and [CHANGELOG.md](CHANGELOG.md) for the full change history. The file format and REST API may change before 1.0.
+## License
 
 Scopeboard is licensed under the [GNU Affero General Public License, version 3 or later](LICENSE).
