@@ -118,6 +118,8 @@ Ziel: verlässlicher Betrieb ohne Überraschungen.
 - CI: Versionierte Image-Tags nur noch aus Git-Tags. Pushes auf `main` aktualisieren
   ausschließlich `latest`, damit ein veröffentlichtes `0.x.y` nicht nachträglich
   überschrieben wird.
+- CI: Image als Multi-Arch-Image für `linux/amd64` und `linux/arm64` bauen und
+  veröffentlichen, wie bei Scope. Heute gibt es nur `amd64`.
 - GitLab-Release mit den Notizen aus dem CHANGELOG automatisch beim Tag anlegen.
 - Leistung mit großen Boards (mehrere hundert Karten) prüfen.
 
