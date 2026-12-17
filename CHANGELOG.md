@@ -4,6 +4,10 @@ Alle relevanten Änderungen an Scopeboard. Versionen folgen Semantic Versioning.
 
 ## Unreleased
 
+## 0.3.0
+
+Historischer Entwicklungsstand vom 15. Dezember 2026.
+
 ### Neu
 
 - Oberfläche auf Deutsch und Englisch. Der Umschalter sitzt in der Seitenleiste und auf
