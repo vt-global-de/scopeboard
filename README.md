@@ -13,13 +13,15 @@
   <a href="https://github.com/vt-global-de/scopeboard/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/vt-global-de/scopeboard?style=flat-square"></a>
   <a href="LICENSE"><img alt="AGPL-3.0-or-later" src="https://img.shields.io/badge/license-AGPL--3.0--or--later-58754b?style=flat-square"></a>
   <img alt="Rust and WebAssembly" src="https://img.shields.io/badge/Rust-WebAssembly-354f48?style=flat-square">
+  <a href="https://github.com/vt-global-de/scopeboard/actions/workflows/ci.yml"><img alt="CI status" src="https://github.com/vt-global-de/scopeboard/actions/workflows/ci.yml/badge.svg?branch=main"></a>
 </p>
 
 <p align="center">
   <a href="https://scopeboard.vt-global.de/en/">Website</a> ·
   <a href="https://docs-scopeboard.vt-global.de/en/">Documentation</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
-  <a href="https://github.com/vt-global-de/scopeboard/issues">Issues</a>
+  <a href="CONTRIBUTING.md">Contributing</a> ·
+  <a href="https://github.com/vt-global-de/scopeboard/discussions">Discussions</a>
 </p>
 
 ---
